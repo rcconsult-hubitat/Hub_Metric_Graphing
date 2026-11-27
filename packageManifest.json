@@ -1,0 +1,30 @@
+{
+  "packageName": "Hub Metric Graphing",
+  "author": "Rasmus Christiansen",
+  "version": "1.0.0",
+  "minimumHEVersion": "2.3.9",
+  "dateReleased": "2026-11-27",
+  "licenseFile": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/LICENSE",
+  "documentationLink": "https://github.com/rcconsult-hubitat/Hub_Metric_Graphing#readme",
+  "releaseNotes": "Initial HPM release of Hub Metric Graphing and Hub Metric Graphing View child app.",
+  "apps": [
+    {
+      "id": "f5c6a7b8-1d2e-4354-8e6f-7a8b9c0d1e05",
+      "name": "Hub Metric Graphing",
+      "namespace": "rcHubMetricGraph",
+      "location": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/Hub_Metric_Graphing.groovy",
+      "required": true,
+      "oauth": true,
+      "primary": true
+    },
+    {
+      "id": "a6d7b8c9-2e3f-4465-9f7a-8b9c0d1e2f06",
+      "name": "Hub Metric Graphing View",
+      "namespace": "rcHubMetricGraph",
+      "location": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/Hub_Metric_Graphing_View.groovy",
+      "required": true,
+      "oauth": true,
+      "primary": false
+    }
+  ]
+}
