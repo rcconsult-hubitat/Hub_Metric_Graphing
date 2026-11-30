@@ -1,12 +1,12 @@
 {
   "packageName": "Hub Metric Graphing",
   "author": "Rasmus Christiansen",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimumHEVersion": "2.3.9",
-  "dateReleased": "2026-11-27",
+  "dateReleased": "2026-11-30",
   "licenseFile": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/LICENSE",
   "documentationLink": "https://github.com/rcconsult-hubitat/Hub_Metric_Graphing#readme",
-  "releaseNotes": "Initial HPM release of Hub Metric Graphing and Hub Metric Graphing View child app.",
+  "releaseNotes": "v1.1.0: Native Hubitat UI2 searchable metric picker, installOnOpen support, updated child view defaults (Latest Month, 1-Hour Average, Adjusted Y-Axis), and automatic credential redaction in logs.",
   "apps": [
     {
       "id": "f5c6a7b8-1d2e-4354-8e6f-7a8b9c0d1e05",

@@ -36,9 +36,9 @@ The parent app subscribes to hub location events and monitors internal hub/radio
 - **Location Modes**: Dynamic annotations for all configured hub modes (`mode = Day`, `mode = Night`, `mode = Away`, etc.).
 
 ### 4. Parent / Child Sub-App Architecture & Endpoint Security
-- **Parent App (`Hub Metric Graphing`)**: Manages background collection, retention, live telemetry inspection, data import/export, retroactive event import, and child view lifecycle.
+- **Parent App (`Hub Metric Graphing`)**: Features `installOnOpen` one-step setup, native Hubitat UI2 styling, background collection, retention, live telemetry inspection, data import/export, retroactive event import, and child view lifecycle.
 - **Child App (`Hub Metric Graphing View`)**: Each saved view is an independent child app instance with its own isolated OAuth `access_token` and `editor_key`. Updating a child view's settings immediately updates its **Compact Fullscreen** and **Compact SVG** URLs without needing to edit dashboard tiles.
-- **Hardened Endpoints**: All API, Fullscreen, and SVG endpoints enforce constant-time token validation (`MessageDigest.isEqual`), strict filename allowlist patterns, HTML/JSON sanitization, and a 20 MB GZIP decompression ceiling.
+- **Hardened Endpoints & Log Hygiene**: All API, Fullscreen, and SVG endpoints enforce constant-time token validation (`MessageDigest.isEqual`), strict filename allowlist patterns, HTML/JSON sanitization, a 20 MB GZIP decompression ceiling, and automatic credential/token redaction in logs.
 
 ---
 
@@ -46,13 +46,12 @@ The parent app subscribes to hub location events and monitors internal hub/radio
 
 ### Via Hubitat Package Manager (Recommended)
 1. Open **Hubitat Package Manager (HPM)** on your hub.
-2. Select **Install** -> **From a URL**.
-3. Paste the package manifest URL:
+2. Search for **Hub Metric Graphing** (via **Search by Keywords** or **Browse by Tags**), or select **Install** -> **From a URL** and paste:
    ```text
    https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/packageManifest.json
    ```
-4. Follow the prompts. HPM will install both **Hub Metric Graphing** and **Hub Metric Graphing View** and enable **OAuth** on both automatically.
-5. Go to **Apps** -> **Add User App** -> **Hub Metric Graphing**.
+3. Follow the prompts. HPM will install both **Hub Metric Graphing** and **Hub Metric Graphing View** and enable **OAuth** on both automatically.
+4. Go to **Apps** -> **Add User App** -> **Hub Metric Graphing** (installs immediately on open).
 
 ### Manual Installation
 1. In Hubitat **Developer Tools -> Apps Code**, click **New App**, import or paste `Hub_Metric_Graphing.groovy`, click **Save**, then click **OAuth** -> **Enable OAuth in App** -> **Update**.
@@ -65,25 +64,27 @@ The parent app subscribes to hub location events and monitors internal hub/radio
 
 ### Parent App — Metric Collection Settings (`Configure` / Gear Icon)
 
+The **Metrics to Collect** section includes a searchable Hubitat UI2 metric picker with instant search filtering and one-click Select All / Clear All controls:
+
 | Section | Setting | Default | Description |
 | :--- | :--- | :--- | :--- |
 | **Collection and Retention** | **Enable Data Collection** | `Enabled` | Master switch to start or pause background 1-minute metric polling and event capture while keeping historical data viewable. |
 | | **Poll Interval** | `1 Minute` *(fixed)* | Fixed at 1-minute resolution (~10 KB/day compressed) for consistent time-series alignment. |
 | | **Data Retention (Days)** | `365` | Number of days (`1` to `3650`) to retain daily `.json.gz` files in Hubitat File Manager before automatic nightly cleanup. |
-| **Metrics to Collect** | **Free OS (MB)** | `Enabled` | Available Linux operating system memory reported by the hub. |
-| | **5m CPU avg** | `Enabled` | 5-minute OS load average of the hub processor. |
-| | **Total Java (MB)** | `Enabled` | Allocated JVM heap size in megabytes. |
-| | **Free Java (MB)** | `Enabled` | Unused memory inside the current JVM heap allocation. |
+| **Metrics to Collect** | **5m CPU avg** | `Enabled` | 5-minute OS load average of the hub processor. |
+| *(Searchable UI2 Picker)* | **Database Size (MB / H2 Disk)** | `Enabled` | On-disk size of Hubitat's internal H2 database. |
 | | **Direct Java (MB)** | `Enabled` | Off-heap / Direct ByteBuffer memory used by the JVM and Netty I/O. |
-| | **Database Size (MB / H2 Disk)** | `Enabled` | On-disk size of Hubitat's internal H2 database. |
-| | **Local Storage Utilization (MB)** | `Enabled` | Total space consumed in Hubitat local File Manager storage. |
-| | **Gateway Ping Latency (ms)** | `Enabled` | Average ICMP round-trip latency from the hub to your LAN default gateway. |
+| | **Free Java (MB)** | `Enabled` | Unused memory inside the current JVM heap allocation. |
+| | **Free OS (MB)** | `Enabled` | Available Linux operating system memory reported by the hub. |
 | | **Gateway Packet Loss (%)** | `Enabled` | Percentage of lost ICMP packets to your LAN default gateway. |
 | | **Gateway Ping Jitter (ms)** | `Enabled` | Standard deviation (`mdev`/`stddev`) of gateway ping round-trip times. |
-| | **Hub Uptime (Seconds)** | `Enabled` | Continuous elapsed seconds since the last hub boot. |
+| | **Gateway Ping Latency (ms)** | `Enabled` | Average ICMP round-trip latency from the hub to your LAN default gateway. |
 | | **Hub Temperature (°C)** | `Enabled` | Internal SoC/board temperature of the Hubitat hub. |
+| | **Hub Uptime (Seconds)** | `Enabled` | Continuous elapsed seconds since the last hub boot. |
+| | **Local Storage Utilization (MB)** | `Enabled` | Total space consumed in Hubitat local File Manager storage. |
+| | **Total Java (MB)** | `Enabled` | Allocated JVM heap size in megabytes. |
 | **Security & OAuth Token** | **Regenerate OAuth Token** | *Action button* | Immediately revokes the parent app's current OAuth `access_token` and issues a new one. |
-| **Logging** | **Enable Debug Logging** | `Disabled` | Enables verbose diagnostic trace messages in Hubitat **Logs**. |
+| **Logging** | **Enable Debug Logging** | `Disabled` | Enables verbose diagnostic trace messages in Hubitat **Logs** (tokens and keys are automatically redacted). |
 
 ### Parent App — Main Dashboard Panels
 - **Overview KPI Cards**: Displays active tracked metric count, total configured Graph Sub-Apps, recorded days/files count, last read timestamp, and active retention policy.
@@ -108,9 +109,9 @@ Each child view includes three collapsible sections: **Graph Settings**, **Previ
 | Setting | Options / Format | Default | Description |
 | :--- | :--- | :--- | :--- |
 | **Sub-App Name** | Free text (up to 100 chars) | Auto-named | Updates the child app's label in Hubitat's **Apps** list and view headers. |
-| **Date Range** | `Latest Day`, `Latest Week`, `Latest Month`, `Latest Year`, `Specific Date Range...` | `Latest Day` | Time window of daily `.json` / `.json.gz` files to load and plot. |
-| **View Granularity** | `Raw (1m)`, `5-Minute Average`, `15-Minute Average`, `1-Hour Average` | `Raw (1m)` | Downsamples data over 5, 15, or 60-minute buckets to smooth noise and accelerate multi-month views. |
-| **Y-Axis Scaling** | `Full Range`, `Adjusted Range (±10%)` | `Full Range` | `Full Range` anchors the Y-axis at `0`; `Adjusted Range` zooms tightly (`±10%` padding) around visible min/max values to highlight subtle trends. |
+| **Date Range** | `Latest Day`, `Latest Week`, `Latest Month`, `Latest Year`, `Specific Date Range...` | `Latest Month` | Time window of daily `.json` / `.json.gz` files to load and plot. |
+| **View Granularity** | `Raw (1m)`, `5-Minute Average`, `15-Minute Average`, `1-Hour Average` | `1-Hour Average` | Downsamples data over 5, 15, or 60-minute buckets to smooth noise and accelerate multi-month views. |
+| **Y-Axis Scaling** | `Full Range`, `Adjusted Range (±10%)` | `Adjusted Range (±10%)` | `Full Range` anchors the Y-axis at `0`; `Adjusted Range` zooms tightly (`±10%` padding) around visible min/max values to highlight subtle trends. |
 | **Graph Titles** | `Show Titles`, `Hide Titles` | `Show Titles` | Toggles the header title above each metric card. |
 | **Min / Max / Avg Stats** | `Show Stats`, `Hide Stats` | `Show Stats` | Toggles the **Min**, **Avg**, **Max**, and **Latest** summary badges beneath each chart. |
 | **Crosshair / Synchronized Scrubbing** | `Enabled`, `Disabled` | `Enabled` | Draws a synchronized vertical time crosshair and simultaneous tooltips across all visible charts when hovering any graph. |
@@ -136,6 +137,10 @@ Every child view generates four ready-to-copy local hub URLs (protected by that 
 - **Fullscreen URL (Full Parameters)**: Full query-string interactive Chart.js URL.
 
 ---
+
+## Repository Policy
+
+This repository serves as an automated release mirror for **Hubitat Package Manager (HPM)** and is maintained directly from the author's local workspace. External Pull Requests and GitHub Issues are disabled.
 
 ## License
 

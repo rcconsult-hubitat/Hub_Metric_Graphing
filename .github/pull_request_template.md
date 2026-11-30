@@ -1,0 +1,1 @@
+> **Notice:** This repository is a read-only release mirror for **Hubitat Package Manager (HPM)** maintained directly from the author's local workspace. External Pull Requests are **not** accepted and will not be merged.
