@@ -3,6 +3,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 @Field static ConcurrentHashMap<String, String> CHILD_STATIC_CACHE = new ConcurrentHashMap<String, String>()
+@Field static final String CHILD_STATIC_VERSION = "v41"
 
 definition(
     name: "Hub Metric Graphing View",
@@ -26,6 +27,8 @@ mappings {
     path("/svg") { action: [GET: "renderCompactSvgEndpoint"] }
     path("/api/updateConfig") { action: [POST: "handleApiUpdateConfig"] }
     path("/api/file") { action: [GET: "handleApiGetMetricFile"] }
+    path("/api/filesBatch") { action: [GET: "handleApiGetMetricFilesBatch"] }
+    path("/api/asset") { action: [GET: "handleApiChildStaticAsset"] }
     path("/api/live") { action: [GET: "handleApiGetLiveMetrics"] }
 }
 
@@ -38,7 +41,7 @@ void debugLog(String msg) {
 }
 
 String getCachedChildStaticString(String cacheKey, Closure<String> generator) {
-    String versionedKey = "${cacheKey}_v35"
+    String versionedKey = "${cacheKey}_${CHILD_STATIC_VERSION}"
     String cached = CHILD_STATIC_CACHE.get(versionedKey)
     if (cached != null) {
         return cached
@@ -47,6 +50,40 @@ String getCachedChildStaticString(String cacheKey, Closure<String> generator) {
     String compacted = raw.readLines().collect { it.trim() }.findAll { it }.join("\n")
     CHILD_STATIC_CACHE.put(versionedKey, compacted)
     return compacted
+}
+
+String normalizeHeightSetting(def rawInput, String fallback = "320px") {
+    String trimmed = (rawInput != null ? rawInput.toString() : "").trim()
+    if (!trimmed) return fallback
+    def m = (trimmed =~ /^(-?\d+(?:\.\d+)?)\s*(px|%|vh|rem|em)?$/)
+    if (!m.matches()) {
+        def mCi = (trimmed.toLowerCase() =~ /^(-?\d+(?:\.\d+)?)\s*(px|%|vh|rem|em)?$/)
+        if (!mCi.matches()) return fallback
+        m = mCi
+    }
+    double numVal = 320.0d
+    try {
+        numVal = Double.parseDouble(m.group(1))
+    } catch (Exception ignored) {
+        return fallback
+    }
+    String unit = (m.group(2) ?: "px").toLowerCase()
+    if (unit == "%") {
+        double clampedPct = Math.max(0.0d, Math.min(100.0d, numVal))
+        long roundedInt = Math.round(clampedPct)
+        if (Math.abs(clampedPct - roundedInt) < 0.001d) {
+            return "${roundedInt}%"
+        }
+        return "${BigDecimal.valueOf(clampedPct).setScale(1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()}%"
+    } else if (unit == "px") {
+        long clampedPx = Math.max(100L, Math.min(10000L, Math.round(numVal)))
+        return "${clampedPx}px"
+    } else if (unit == "vh") {
+        long clampedVh = Math.max(0L, Math.min(100L, Math.round(numVal)))
+        return "${clampedVh}vh"
+    }
+    long clampedOther = Math.max(1L, Math.min(1000L, Math.round(numVal)))
+    return "${clampedOther}${unit}"
 }
 
 Boolean isConstantTimeTokenValid(String providedToken) {
@@ -71,12 +108,14 @@ Boolean isEditorKeyValid(String providedKey) {
 
 void installed() {
     debugLog("installed() called.")
+    state.installCommitted = true
     ensureToken()
     initialize()
 }
 
 void updated() {
     debugLog("updated() called.")
+    state.installCommitted = true
     ensureToken()
     initialize()
 }
@@ -202,7 +241,7 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     }
 
     String rawHeight = (reqData?.height != null ? reqData.height : (base.height ?: "320px")).toString().trim()
-    String safeHeight = (rawHeight ==~ /^\d+(\.\d+)?(px|%|vh|rem|em)?$/) ? rawHeight : "320px"
+    String safeHeight = normalizeHeightSetting(rawHeight, "320px")
 
     int parsedCols = 1
     try {
@@ -283,6 +322,7 @@ Map getEffectiveConfig() {
     if (!cfg.label) {
         cfg.label = app.label ?: "Graph View #${cfg.viewNumber}"
     }
+    cfg.installCommitted = (state.installCommitted == true)
     return cfg
 }
 
@@ -324,8 +364,48 @@ def handleApiGetMetricFile() {
         return render(status: 401, text: "Unauthorized")
     }
     String dateStr = (params.date ?: "").toString().trim()
+    TimeZone tz = location.timeZone ?: TimeZone.getDefault()
+    String todayStr = new Date(now()).format("yyyy-MM-dd", tz)
+    Boolean isImm = Boolean.valueOf(dateStr && (dateStr ==~ /^\d{4}-\d{2}-\d{2}$/) && dateStr < todayStr)
     String text = parent?.readMetricFileTextForDate(dateStr) ?: ""
-    return render(contentType: "text/plain", data: text)
+    Map<String, String> hdrs = (isImm && text)
+        ? ["Cache-Control": "private, max-age=604800, immutable"]
+        : ["Cache-Control": "no-store"]
+    return render(contentType: "text/plain; charset=utf-8", headers: hdrs, data: text)
+}
+
+def handleApiGetMetricFilesBatch() {
+    if (!isConstantTimeTokenValid(params.access_token as String)) {
+        return render(status: 401, text: "Unauthorized")
+    }
+    Map payload = parent?.buildMetricFilesBatchPayload(params.from, params.to, params.dates) ?: [success: false, files: [:]]
+    Boolean isImm = (payload.immutable == true)
+    Map<String, String> hdrs = isImm
+        ? ["Cache-Control": "private, max-age=604800, immutable"]
+        : ["Cache-Control": "no-store"]
+    return render(contentType: "application/json; charset=utf-8", headers: hdrs, data: groovy.json.JsonOutput.toJson(payload))
+}
+
+def handleApiChildStaticAsset() {
+    if (!isConstantTimeTokenValid(params.access_token as String)) {
+        return render(status: 401, text: "Unauthorized")
+    }
+    String k = (params.k ?: "").toString().trim()
+    Map<String, String> immHeaders = ["Cache-Control": "private, max-age=31536000, immutable"]
+    if (k == "child_css") {
+        String parentCss = parent?.getCombinedParentCssBlock() ?: ""
+        return render(contentType: "text/css; charset=utf-8", headers: immHeaders, data: parentCss + "\n" + getSubAppCssBlock())
+    }
+    if (k == "editor_js") {
+        return render(contentType: "application/javascript; charset=utf-8", headers: immHeaders, data: getChildEditorBundleJs())
+    }
+    if (k == "standalone_js") {
+        return render(contentType: "application/javascript; charset=utf-8", headers: immHeaders, data: getChildStandaloneBundleJs())
+    }
+    if (k == "svg_js") {
+        return render(contentType: "application/javascript; charset=utf-8", headers: immHeaders, data: getChildSvgBundleJs())
+    }
+    return render(status: 404, text: "Not found")
 }
 
 def handleApiGetLiveMetrics() {
@@ -361,6 +441,7 @@ String getSharedChartPreloadLinks(Boolean includeZoom = false) {
         <link rel="preload" href="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js" as="script">
     """ : ""
     return """
+        <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
         <link rel="preload" href="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" as="script">
         <link rel="preload" href="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js" as="script">
         ${zoomPreloads}
@@ -371,30 +452,55 @@ String getSubAppJsPrelude() {
     return getCachedChildStaticString("subAppJsPrelude") {
         """
 function loadScriptChain(urls, callback, skipReadyFlag) {
-var idx = 0;
-function next() {
-if (idx >= urls.length) {
+var list = Array.isArray(urls) ? urls.filter(Boolean) : [];
+if (list.length === 0) {
 if (!skipReadyFlag) window._rcChartLibsReady = true;
 if (callback) callback();
 return;
 }
-var currentUrl = urls[idx++];
+var remaining = 0, finished = false;
+function markOneDone() {
+if (finished) return;
+remaining--;
+if (remaining <= 0) {
+finished = true;
+if (!skipReadyFlag) window._rcChartLibsReady = true;
+if (callback) callback();
+}
+}
+for (var i = 0; i < list.length; i++) {
+(function(currentUrl) {
 var existing = document.querySelector('script[src="' + currentUrl + '"]');
 if (existing && existing.getAttribute('data-loaded') === 'true') {
-next();
+return;
+}
+remaining++;
+if (existing) {
+existing.addEventListener('load', markOneDone, { once: true });
+existing.addEventListener('error', markOneDone, { once: true });
 return;
 }
 var s = document.createElement('script');
 s.src = currentUrl;
 s.async = false;
+s.setAttribute('data-loading', 'true');
 s.onload = function() {
+s.removeAttribute('data-loading');
 s.setAttribute('data-loaded', 'true');
-next();
+markOneDone();
 };
-s.onerror = next;
+s.onerror = function() {
+s.removeAttribute('data-loading');
+markOneDone();
+};
 document.head.appendChild(s);
+})(list[i]);
 }
-next();
+if (remaining === 0) {
+finished = true;
+if (!skipReadyFlag) window._rcChartLibsReady = true;
+if (callback) callback();
+}
 }
 """
     }
@@ -561,111 +667,50 @@ String getSubAppCssBlock() {
         .rc-chart-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 0.5rem; flex-wrap: wrap; gap: 0.4rem; }
         .rc-chart-badges { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-left: auto; }
         .rc-chart-canvas-wrap { position: relative; height: 260px; max-height: 260px; width: 100%; }
+        .ann-group-section {
+            display: flex;
+            flex-direction: column;
+            gap: 0.45rem;
+            padding: 0.65rem 0.75rem;
+            border: 1px solid var(--surface-border, #dee2e6);
+            border-radius: 0.5rem;
+            background-color: var(--surface-ground, #f8f9fa);
+        }
+        .ann-group-header {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+            font-size: 0.78rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            color: var(--text-color-secondary, #6c757d);
+            padding-left: 0.15rem;
+        }
         """
     }
 }
 
-String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
-    Map boot = parent.getSubAppBootstrapData(childId, cfg) ?: [:]
-    Map urls = buildViewUrlsForChild(childId, childToken, cfg)
-    Map metricOptions = (boot.metricOptions instanceof Map) ? (Map) boot.metricOptions : [:]
-    List fileList = (boot.fileList instanceof List) ? (List) boot.fileList : []
-    List availableDates = (boot.availableDates instanceof List) ? (List) boot.availableDates : []
-    Map liveMetrics = (boot.liveMetrics instanceof Map) ? (Map) boot.liveMetrics : [:]
-    List pendingLines = (boot.pendingLines instanceof List) ? (List) boot.pendingLines : []
-    Boolean collectionDisabled = (boot.collectionDisabled == true)
-    Boolean includeZoom = (cfg?.zoom?.toString() == "true")
-    String childIdStr = childId.toString()
-    String parentIdStr = (boot.parentId ?: "").toString()
-    String editorKeyStr = (state.editorKey ?: "").toString()
-    String apiUpdatePath = "/apps/api/${childIdStr}/api/updateConfig?access_token=${childToken ?: ''}&editor_key=${editorKeyStr}"
-    String apiFilePath = "/apps/api/${childIdStr}/api/file?access_token=${childToken ?: ''}"
-    String apiLivePath = "/apps/api/${childIdStr}/api/live?access_token=${childToken ?: ''}"
-
-    String cfgJson = groovy.json.JsonOutput.toJson(cfg).replace("</script>", "<\\/script>")
-    String urlsJson = groovy.json.JsonOutput.toJson(urls).replace("</script>", "<\\/script>")
-    String metricOptionsJson = groovy.json.JsonOutput.toJson(metricOptions).replace("</script>", "<\\/script>")
-    String availableDatesJson = groovy.json.JsonOutput.toJson(availableDates).replace("</script>", "<\\/script>")
-    String fileListJson = groovy.json.JsonOutput.toJson(fileList).replace("</script>", "<\\/script>")
-    String liveMetricsJson = groovy.json.JsonOutput.toJson(liveMetrics).replace("</script>", "<\\/script>")
-    String pendingLinesJson = groovy.json.JsonOutput.toJson(pendingLines).replace("</script>", "<\\/script>")
-
-    String oauthAlert = !childToken ? """
-        <div class="surface-card border-1 surface-border border-round-lg p-3 mb-3 flex align-items-center gap-3">
-            <div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning">
-                <i class="fa-regular fa-triangle-exclamation text-xl"></i>
-            </div>
-            <div class="text-sm text-900 line-height-3">
-                <strong>OAuth Setup Required on Child App:</strong> Go to <em>Developer Tools &rarr; Apps Code</em>, open <strong>Hub Metric Graphing View</strong>, click <strong>OAuth</strong> in the top toolbar, enable it, and click <strong>Update</strong>.
-            </div>
-        </div>
-    """ : ""
-
-    String parentMainUrl = parentIdStr ? "/installedapp/configure/${parentIdStr}/mainPage" : "/installedapp/list"
-    String viewHeaderTitle = (cfg?.label ?: app.label ?: "Graph View #${childIdStr}").toString()
-    String serverAppLabelJson = groovy.json.JsonOutput.toJson((app.label ?: viewHeaderTitle).toString()).replace("</script>", "<\\/script>")
-    String topNavBarHtml = """
-        <div class="reliability-center w-full mb-3">
-            <div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-wrap align-items-center justify-content-between gap-3">
-                <div class="flex align-items-center gap-3 min-w-0">
-                    <span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info" aria-hidden="true"><i class="fa-regular fa-chart-line text-xl"></i></span>
-                    <div class="min-w-0">
-                        <div id="childViewHeaderTitle" class="text-xl font-bold text-900" style="overflow-wrap:anywhere;">${viewHeaderTitle.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')}</div>
-                        <div class="text-sm text-600 mt-1">Hub Metric Graphing &middot; Graph View</div>
-                    </div>
-                </div>
-                <div class="flex flex-wrap align-items-center gap-2 flex-shrink-0">
-                    <a href="${parentMainUrl}" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap no-underline"><span class="p-button-icon p-button-icon-left fa-regular fa-arrow-left"></span><span class="p-button-label">All Graph Views</span></a>
-                </div>
-            </div>
-        </div>
-    """
-
-    StringBuilder sb = new StringBuilder(16384)
-    sb.append(boot.headLinks ?: "")
-    sb.append(getSharedChartPreloadLinks(includeZoom))
-    sb.append("<style class=\"rc-theme-style\">")
-    sb.append(boot.cssBlock ?: "")
-    sb.append("\n")
-    sb.append(getSubAppCssBlock())
-    sb.append("</style>")
-    sb.append("<div id=\"rcChildPageRoot\" class=\"w-full\">")
-    sb.append(oauthAlert)
-    sb.append(topNavBarHtml)
-
-    // 1. Graph Settings Accordion (Top - always minimized on load)
-    sb.append(renderSharedGraphSettingsAccordionHtml())
-
-    // 2. Preview Accordion (Middle - open by default)
-    sb.append("""<details id="previewAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root" open><summary><div class="hubitat-summary-left"><span>Preview</span></div><span id="previewAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div id="mainChartsContainer"><div id="chartsLoadingSpinner"><div class="rc-loading-text">Please wait, loading graphs ...</div><span class="hubitat-progress-spinner" role="status" aria-label="Loading"></span></div></div></div></details>""")
-
-    // 3. Fullscreen and SVG Image URLs Accordion (Bottom - always minimized on load)
-    sb.append("""<details id="urlsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Fullscreen and SVG Image URLs</span></div><span id="urlsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div class="flex flex-column gap-3"><div class="flex flex-column gap-1"><label for="childSvgFull" class="font-bold pl-2 flex align-items-center"><span>SVG URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Standalone SVG image URL with all graph, color, and annotation parameters embedded directly in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="flex flex-column gap-1"><label for="childSvgCompact" class="font-bold pl-2 flex align-items-center"><span>Compact SVG URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short SVG image URL that loads this Graph View's saved settings automatically by ID. Any changes made above take effect immediately without changing this URL.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="flex flex-column gap-1"><label for="childFsFull" class="font-bold pl-2 flex align-items-center"><span>Fullscreen URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Interactive Chart.js fullscreen page URL with all parameters embedded in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="flex flex-column gap-1"><label for="childFsCompact" class="font-bold pl-2 flex align-items-center"><span>Fullscreen Compact URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short interactive fullscreen URL tied to App ID #${childIdStr}. Updating settings above automatically updates this view.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div></div></div></details>""")
-    sb.append("</div>")
-
-    sb.append("<script>(function(){")
-    sb.append(boot.jsPrelude ?: "")
-    sb.append("\n")
-    sb.append(getSubAppJsPrelude())
-    sb.append("""
-        var ChildEditorApp = {
-            appId: '${childIdStr}',
-            childId: '${childIdStr}',
-            parentId: '${parentIdStr}',
+String getChildEditorBundleJs() {
+    String modeSuffix = (parent?.getModeAnnotationCatalogEntries()?.keySet()?.join("_") ?: "")
+    return getCachedChildStaticString("childEditorBundleJs_${modeSuffix}") {
+        Map pBoot = parent?.getSubAppBootstrapData(null, null) ?: [:]
+        StringBuilder b = new StringBuilder(49152)
+        b.append(pBoot.jsPrelude ?: "")
+        b.append("\n")
+        b.append(getSubAppJsPrelude())
+        b.append("\nwindow._rcMountMetricChildEditor_${CHILD_STATIC_VERSION} = function(boot) {\n")
+        b.append("if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;\n")
+        b.append("""
+        var ChildEditorApp = Object.assign({
+            appId: '0',
+            childId: '0',
+            parentId: '0',
+            dataRevision: 1,
             suiteTitle: 'Hub Metric Graphing',
             appTypeName: 'Hub Metric Graphing View',
-            serverAppLabel: ${serverAppLabelJson},
-            apiUpdatePath: '${apiUpdatePath}',
-            apiFilePath: '${apiFilePath}',
-            apiLivePath: '${apiLivePath}',
-            cfg: ${cfgJson},
-            urls: ${urlsJson},
-            metricOptions: ${metricOptionsJson},
-            availableDates: ${availableDatesJson},
-            fileList: ${fileListJson},
-            liveMetrics: ${liveMetricsJson},
-            pendingLines: ${pendingLinesJson},
-            collectionDisabled: ${collectionDisabled},
+            serverAppLabel: 'Graph View',
+            rememberChildAccordions: true,
             chartInstances: {},
             loadedDataPoints: [],
             metricOrder: [],
@@ -691,23 +736,25 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
             currentToDate: '',
             fsHeight: '320px',
             _isLoadingFiles: false,
+            _settingsControlsHydrated: false,
+            _visibleGraphsHydrated: false,
+            _annotationsHydrated: false,
+            _urlsHydrated: false,
             storageKey: function(key) { return 'rc_child_' + this.childId + '_' + key; },
-    """)
-    sb.append(boot.dataAndLiveJs ?: "")
-    sb.append("\n")
-    sb.append(getSharedChartEndpointConfigJs())
-    sb.append("\n")
-    sb.append(getSharedEditorMethodsJs())
-    sb.append("\n")
-    sb.append(getDashboardChartJs(false))
-    sb.append("\n")
-    sb.append(getSubAppInitJs())
-    sb.append("""};
+        """)
+        b.append(pBoot.dataAndLiveJs ?: "")
+        b.append("\n")
+        b.append(getSharedChartEndpointConfigJs())
+        b.append("\n")
+        b.append(getSharedEditorMethodsJs())
+        b.append("\n")
+        b.append(getDashboardChartJs(false))
+        b.append("\n")
+        b.append(getSubAppInitJs())
+        b.append("""
+        }, boot || {});
         window.DashboardApp = ChildEditorApp;
         ChildEditorApp.init();
-        if (window.autoCommitHubitatAppInstall) {
-            window.autoCommitHubitatAppInstall('${childIdStr}');
-        }
         var initLibs = [
             'https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js',
             'https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js'
@@ -722,7 +769,126 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
             ChildEditorApp.applySubAppTheme(ChildEditorApp.currentTheme);
             ChildEditorApp.renderAllCharts();
         });
-    })();</script>""")
+        };""")
+        b.toString()
+    }
+}
+
+String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
+    Map boot = parent.getSubAppBootstrapData(childId, cfg) ?: [:]
+    Map urls = buildViewUrlsForChild(childId, childToken, cfg)
+    Map metricOptions = (boot.metricOptions instanceof Map) ? (Map) boot.metricOptions : [:]
+    List fileList = (boot.fileList instanceof List) ? (List) boot.fileList : []
+    List availableDates = (boot.availableDates instanceof List) ? (List) boot.availableDates : []
+    Map liveMetrics = (boot.liveMetrics instanceof Map) ? (Map) boot.liveMetrics : [:]
+    List pendingLines = (boot.pendingLines instanceof List) ? (List) boot.pendingLines : []
+    Boolean collectionDisabled = (boot.collectionDisabled == true)
+    Boolean rememberChildAccordions = (boot.rememberChildAccordions != false)
+    Boolean includeZoom = (cfg?.zoom?.toString() == "true")
+    Integer dataRev = (boot.dataRevision ?: 1) as Integer
+    String hubTz = (boot.hubTimeZone ?: "UTC").toString()
+    String childIdStr = childId.toString()
+    String parentIdStr = (boot.parentId ?: "").toString()
+    String tokenEnc = URLEncoder.encode((childToken ?: "").toString(), "UTF-8")
+    String editorKeyEnc = URLEncoder.encode((state.editorKey ?: "").toString(), "UTF-8")
+    String apiUpdatePath = "/apps/api/${childIdStr}/api/updateConfig?access_token=${tokenEnc}&editor_key=${editorKeyEnc}"
+    String apiFilePath = "/apps/api/${childIdStr}/api/file?access_token=${tokenEnc}"
+    String apiFilesBatchPath = "/apps/api/${childIdStr}/api/filesBatch?access_token=${tokenEnc}"
+    String apiLivePath = "/apps/api/${childIdStr}/api/live?access_token=${tokenEnc}"
+
+    String oauthAlert = !childToken ? """
+        <div class="surface-card border-1 surface-border border-round-lg p-3 mb-3 flex align-items-center gap-3">
+            <div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning">
+                <i class="fa-regular fa-triangle-exclamation text-xl"></i>
+            </div>
+            <div class="text-sm text-900 line-height-3">
+                <strong>OAuth Setup Required on Child App:</strong> Go to <em>Developer Tools &rarr; Apps Code</em>, open <strong>Hub Metric Graphing View</strong>, click <strong>OAuth</strong> in the top toolbar, enable it, and click <strong>Update</strong>.
+            </div>
+        </div>
+    """ : ""
+
+    String viewHeaderTitle = (cfg?.label ?: app.label ?: "Graph View #${childIdStr}").toString()
+    String topNavBarHtml = """
+        <div class="reliability-center w-full mb-3">
+            <div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-wrap align-items-center justify-content-between gap-3">
+                <div class="flex align-items-center gap-3 min-w-0">
+                    <span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info" aria-hidden="true"><i class="fa-regular fa-chart-line text-xl"></i></span>
+                    <div class="min-w-0">
+                        <div id="childViewHeaderTitle" class="text-xl font-bold text-900" style="overflow-wrap:anywhere;">${viewHeaderTitle.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')}</div>
+                        <div class="text-sm text-600 mt-1">Hub Metric Graphing &middot; Graph View</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    """
+
+    String bootJson = groovy.json.JsonOutput.toJson([
+        appId                  : childIdStr,
+        childId                : childIdStr,
+        parentId               : parentIdStr,
+        installCommitted       : (state.installCommitted == true),
+        hubTimeZone            : hubTz,
+        dataRevision           : dataRev,
+        suiteTitle             : "Hub Metric Graphing",
+        appTypeName            : "Hub Metric Graphing View",
+        serverAppLabel         : (app.label ?: viewHeaderTitle).toString(),
+        apiUpdatePath          : apiUpdatePath,
+        apiFilePath            : apiFilePath,
+        apiFilesBatchPath      : apiFilesBatchPath,
+        apiLivePath            : apiLivePath,
+        cfg                    : cfg,
+        urls                   : urls,
+        metricOptions          : metricOptions,
+        availableDates         : availableDates,
+        fileList               : fileList,
+        liveMetrics            : liveMetrics,
+        pendingLines           : pendingLines,
+        collectionDisabled     : collectionDisabled,
+        rememberChildAccordions: rememberChildAccordions
+    ]).replace("</script>", "<\\/script>")
+
+    String parentStaticVer = (boot.staticVersion ?: "v55").toString()
+    String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
+    String mountFn = "_rcMountMetricChildEditor_${CHILD_STATIC_VERSION}"
+
+    StringBuilder sb = new StringBuilder(10240)
+    sb.append(boot.headLinks ?: "")
+    sb.append(getSharedChartPreloadLinks(includeZoom))
+    if (childToken) {
+        String cssHref = "/apps/api/${childIdStr}/api/asset?k=child_css&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&access_token=${tokenEnc}"
+        sb.append("<style class=\"rc-critical-style\">")
+        sb.append(boot.criticalCss ?: "")
+        sb.append("#chartsLoadingSpinner{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;width:100%;min-height:180px;padding:0.75rem 1rem 2.25rem 1rem;gap:18px;box-sizing:border-box}</style>")
+        sb.append("<link rel=\"stylesheet\" href=\"${cssHref}\">")
+    } else {
+        sb.append("<style class=\"rc-theme-style\">")
+        sb.append(boot.cssBlock ?: "")
+        sb.append("\n")
+        sb.append(getSubAppCssBlock())
+        sb.append("</style>")
+    }
+    sb.append("<div id=\"rcChildPageRoot\" class=\"w-full\">")
+    sb.append(oauthAlert)
+    sb.append(topNavBarHtml)
+
+    // 1. Graph Settings Accordion (Top - always minimized on load)
+    sb.append(renderSharedGraphSettingsAccordionHtml())
+
+    // 2. Preview Accordion (Middle - open by default)
+    sb.append("""<details id="previewAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root" open><summary><div class="hubitat-summary-left"><span>Preview</span></div><span id="previewAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div id="mainChartsContainer"><div id="chartsLoadingSpinner"><div class="rc-loading-text">Please wait, loading graphs ...</div><span class="hubitat-progress-spinner" role="status" aria-label="Loading"></span></div></div></div></details>""")
+
+    // 3. Fullscreen and SVG Image URLs Accordion (Bottom - always minimized on load)
+    sb.append("""<details id="urlsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Fullscreen and SVG Image URLs</span></div><span id="urlsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div class="flex flex-column gap-3"><div class="flex flex-column gap-1"><label for="childSvgFull" class="font-bold pl-2 flex align-items-center"><span>SVG URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Standalone SVG image URL with all graph, color, and annotation parameters embedded directly in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="flex flex-column gap-1"><label for="childSvgCompact" class="font-bold pl-2 flex align-items-center"><span>Compact SVG URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short SVG image URL that loads this Graph View's saved settings automatically by ID. Any changes made above take effect immediately without changing this URL.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="flex flex-column gap-1"><label for="childFsFull" class="font-bold pl-2 flex align-items-center"><span>Fullscreen URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Interactive Chart.js fullscreen page URL with all parameters embedded in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="flex flex-column gap-1"><label for="childFsCompact" class="font-bold pl-2 flex align-items-center"><span>Fullscreen Compact URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short interactive fullscreen URL tied to App ID #${childIdStr}. Updating settings above automatically updates this view.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div></div></div></details>""")
+    sb.append("</div>")
+
+    if (childToken) {
+        String jsUrl = "/apps/api/${childIdStr}/api/asset?k=editor_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
+        sb.append("""<script>(function(){var b=${bootJson},fn='${mountFn}',u='${jsUrl}';if(typeof window[fn]==='function'){window[fn](b);return;}var s=document.createElement('script');s.src=u;s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>""")
+    } else {
+        sb.append("<script>(function(){")
+        sb.append(getChildEditorBundleJs())
+        sb.append("\nwindow['${mountFn}'](${bootJson});})();</script>")
+    }
 
     return sb.toString()
 }
@@ -730,7 +896,7 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
 String renderSharedGraphSettingsAccordionHtml() {
     return getCachedChildStaticString("sharedGraphSettingsAccordionHtml") {
         """
-        <details id="graphSettingsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root" open>
+        <details id="graphSettingsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root">
             <summary>
                 <div class="hubitat-summary-left"><span>Graph Settings</span></div>
                 <span id="graphSettingsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span>
@@ -866,9 +1032,9 @@ String renderSharedGraphSettingsAccordionHtml() {
                                 <div class="flex flex-column gap-1">
                                     <label for="fsHeightInput" class="font-bold pl-2 flex align-items-center">
                                         <span>Graph Height</span>
-                                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Height of each graph card (e.g. 320px, 40vh, or 100%).</span></span>
+                                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Height of each graph in px (min 100px) or % (0% to 100% of viewport). Tap or hold Up/Down arrow keys to adjust in 1px / 1% steps with accelerating speed.</span></span>
                                     </label>
-                                    <input type="text" id="fsHeightInput" class="p-inputtext p-component w-full border-round-3xl" value="320px" placeholder="e.g. 320px, 50vh, 100%" aria-label="Graph Height" data-pc-name="inputtext" data-pc-section="root">
+                                    <input type="text" id="fsHeightInput" class="p-inputtext p-component w-full border-round-3xl" value="320px" placeholder="e.g. 320px or 50%" aria-label="Graph Height" data-pc-name="inputtext" data-pc-section="root">
                                 </div>
                             </div>
                         </details>
@@ -1076,9 +1242,12 @@ String getSharedEditorMethodsJs() {
             var self = this;
             var active = self.metricOrder.filter(function(k) { return self.metricVisibility[k]; });
             var anyAnnEnabled = Object.keys(self.annotationCatalog).some(function(k) { return self.annotationVisibility[k] !== false; });
-            var nameInput = document.getElementById('subAppNameInput');
-            var chosenLabel = (nameInput && nameInput.value.trim() !== '') ? nameInput.value.trim() : self.getSuggestedSubAppName();
+            var hydrated = Boolean(self._settingsControlsHydrated);
+            var nameInput = hydrated ? document.getElementById('subAppNameInput') : null;
+            var savedLbl = (self.cfg && self.cfg.label && String(self.cfg.label).trim() !== '') ? String(self.cfg.label).trim() : '';
+            var chosenLabel = (nameInput && nameInput.value.trim() !== '') ? nameInput.value.trim() : (savedLbl || self.getSuggestedSubAppName());
             var valOf = function(id, fallback) {
+                if (!hydrated) return fallback;
                 var el = document.getElementById(id);
                 return (el && el.value !== undefined) ? el.value : fallback;
             };
@@ -1249,30 +1418,70 @@ String getSharedEditorMethodsJs() {
                 var lb = (self.annotationCatalog[b] && self.annotationCatalog[b].label) || b;
                 return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
             });
-            var rowsSpec = [
-                ['backup', 'backup_fail'],
-                ['eth_on', 'eth_off'],
-                ['update'],
-                ['local_backup'],
-                ['matter_on', 'matter_off'],
-                ['reboot'],
-                ['wifi_on', 'wifi_off'],
-                ['zigbee_on', 'zigbee_off'],
-                ['zwave_on', 'zwave_off']
+            var groupsSpec = [
+                {
+                    title: 'Backups',
+                    icon: 'fa-floppy-disk',
+                    rows: [
+                        ['backup', 'backup_fail'],
+                        ['local_backup']
+                    ]
+                },
+                {
+                    title: 'Hub Modes',
+                    icon: 'fa-compass',
+                    rows: modeKeys.length > 0 ? [modeKeys] : []
+                },
+                {
+                    title: 'Network',
+                    icon: 'fa-network-wired',
+                    rows: [
+                        ['eth_on', 'eth_off'],
+                        ['wifi_on', 'wifi_off']
+                    ]
+                },
+                {
+                    title: 'Radios',
+                    icon: 'fa-tower-broadcast',
+                    rows: [
+                        ['matter_on', 'matter_off'],
+                        ['zigbee_on', 'zigbee_off'],
+                        ['zwave_on', 'zwave_off']
+                    ]
+                },
+                {
+                    title: 'System',
+                    icon: 'fa-microchip',
+                    rows: [
+                        ['update'],
+                        ['reboot']
+                    ]
+                }
             ];
-            if (modeKeys.length > 0) {
-                rowsSpec.push(modeKeys);
-            }
-            rowsSpec.sort(function(a, b) {
-                var ka = a[0], kb = b[0];
-                var la = (self.annotationCatalog[ka] && self.annotationCatalog[ka].label) || ka;
-                var lb = (self.annotationCatalog[kb] && self.annotationCatalog[kb].label) || kb;
+            var assignedKeys = {};
+            groupsSpec.forEach(function(g) {
+                g.rows.forEach(function(rk) {
+                    rk.forEach(function(k) { assignedKeys[k] = true; });
+                });
+            });
+            var extraKeys = Object.keys(self.annotationCatalog).filter(function(k) { return !assignedKeys[k]; }).sort(function(a, b) {
+                var la = (self.annotationCatalog[a] && self.annotationCatalog[a].label) || a;
+                var lb = (self.annotationCatalog[b] && self.annotationCatalog[b].label) || b;
                 return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
             });
-            var html = '';
-            rowsSpec.forEach(function(rowKeys) {
+            if (extraKeys.length > 0) {
+                groupsSpec.push({
+                    title: 'Other',
+                    icon: 'fa-tag',
+                    rows: extraKeys.map(function(k) { return [k]; })
+                });
+            }
+            groupsSpec.sort(function(a, b) {
+                return a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' });
+            });
+            function renderAnnotationRowHtml(rowKeys) {
                 var validKeys = rowKeys.filter(function(k) { return Boolean(self.annotationCatalog[k]); });
-                if (validKeys.length === 0) return;
+                if (validKeys.length === 0) return '';
                 if (validKeys.length > 1) {
                     var isChecked = validKeys.every(function(k) { return self.annotationVisibility[k] !== false; });
                     validKeys.forEach(function(k) { self.annotationVisibility[k] = isChecked; });
@@ -1300,10 +1509,9 @@ String getSharedEditorMethodsJs() {
                                '</div>' +
                                '</div>';
                     }).join('');
-                    html += '<div class="metric-item-row flex-column align-items-stretch gap-2" style="cursor:default!important;">' +
-                            groupRowsHtml +
-                            '</div>';
-                    return;
+                    return '<div class="metric-item-row flex-column align-items-stretch gap-2" style="cursor:default!important;">' +
+                           groupRowsHtml +
+                           '</div>';
                 }
                 var k = validKeys[0];
                 var meta = self.annotationCatalog[k];
@@ -1320,15 +1528,30 @@ String getSharedEditorMethodsJs() {
                                  '</div>';
                 var colorInput = '<input type="color" class="metric-color-input ann-color-input" data-ann="' + k + '" value="' + currentColor + '" title="Click to choose annotation color">';
                 var titleInput = '<input type="text" class="p-inputtext p-component w-full border-round-3xl metric-title-input ann-title-input" data-pc-name="inputtext" data-pc-section="root" data-ann="' + k + '" value="' + safeTitle + '" placeholder="' + safeDefaultTitle + '" aria-label="Edit annotation title" title="Edit annotation title">';
-                html += '<div class="metric-item-row" style="cursor:default!important;">' +
-                        '<div class="metric-item-left">' +
-                        switchHtml +
-                        '<i class="fa-regular ' + meta.icon + ' text-600 fa-fw"></i>' +
-                        titleInput +
-                        '</div>' +
-                        '<div class="flex align-items-center gap-2 flex-shrink-0">' +
-                        colorInput +
-                        '</div>' +
+                return '<div class="metric-item-row" style="cursor:default!important;">' +
+                       '<div class="metric-item-left">' +
+                       switchHtml +
+                       '<i class="fa-regular ' + meta.icon + ' text-600 fa-fw"></i>' +
+                       titleInput +
+                       '</div>' +
+                       '<div class="flex align-items-center gap-2 flex-shrink-0">' +
+                       colorInput +
+                       '</div>' +
+                       '</div>';
+            }
+            var html = '';
+            groupsSpec.forEach(function(grp) {
+                var sortedRows = grp.rows.slice().sort(function(a, b) {
+                    var ka = a[0], kb = b[0];
+                    var la = (self.annotationCatalog[ka] && self.annotationCatalog[ka].label) || ka;
+                    var lb = (self.annotationCatalog[kb] && self.annotationCatalog[kb].label) || kb;
+                    return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
+                });
+                var rowsHtml = sortedRows.map(renderAnnotationRowHtml).filter(Boolean).join('');
+                if (!rowsHtml) return;
+                html += '<div class="ann-group-section">' +
+                        '<div class="ann-group-header"><i class="fa-regular ' + grp.icon + ' fa-fw"></i><span>' + escapeHtml(grp.title) + '</span></div>' +
+                        rowsHtml +
                         '</div>';
             });
             listEl.innerHTML = html;
@@ -1438,30 +1661,47 @@ String getSubAppInitJs() {
             self.fsHeight = self.sanitizeHeight(self.cfg.height || '320px');
 
             var subAppAccordions = [
-                { id: 'graphSettingsAccordion', icon: 'graphSettingsAccordionIcon', defaultOpen: true },
+                { id: 'graphSettingsAccordion', icon: 'graphSettingsAccordionIcon', defaultOpen: false },
                 { id: 'generalSettingsAccordion', icon: 'generalSettingsAccordionIcon', defaultOpen: false },
                 { id: 'visibleGraphsAccordion', icon: 'visibleGraphsAccordionIcon', defaultOpen: false },
                 { id: 'eventAnnotationsAccordion', icon: 'eventAnnotationsAccordionIcon', defaultOpen: false },
                 { id: 'previewAccordion', icon: 'previewAccordionIcon', defaultOpen: true },
                 { id: 'urlsAccordion', icon: 'urlsAccordionIcon', defaultOpen: false }
             ];
-            subAppAccordions.forEach(function(item) {
-                var el = document.getElementById(item.id);
-                if (!el) return;
-                var savedState = null;
-                try { savedState = localStorage.getItem(self.storageKey('acc_' + item.id)); } catch (eLs) {}
-                el.open = (savedState === 'true') ? true : ((savedState === 'false') ? false : Boolean(item.defaultOpen));
-            });
+            var rememberAcc = (self.rememberChildAccordions !== false);
+            var applyAccordionInitialStates = function() {
+                subAppAccordions.forEach(function(item) {
+                    var el = document.getElementById(item.id);
+                    if (!el) return;
+                    if (rememberAcc) {
+                        var savedState = null;
+                        try { savedState = localStorage.getItem(self.storageKey('acc_' + item.id)); } catch (eLs) {}
+                        el.open = (savedState === 'true') ? true : ((savedState === 'false') ? false : Boolean(item.defaultOpen));
+                    } else {
+                        try { localStorage.removeItem(self.storageKey('acc_' + item.id)); } catch (eLs) {}
+                        el.open = Boolean(item.defaultOpen);
+                    }
+                });
+            };
+            applyAccordionInitialStates();
 
             self.setupAccordionToggles(subAppAccordions);
 
-            subAppAccordions.forEach(function(item) {
-                var el = document.getElementById(item.id);
-                if (!el) return;
-                el.addEventListener('toggle', function() {
-                    try { localStorage.setItem(self.storageKey('acc_' + item.id), el.open ? 'true' : 'false'); } catch (eLs) {}
+            if (rememberAcc) {
+                subAppAccordions.forEach(function(item) {
+                    var el = document.getElementById(item.id);
+                    if (!el) return;
+                    el.addEventListener('toggle', function() {
+                        try { localStorage.setItem(self.storageKey('acc_' + item.id), el.open ? 'true' : 'false'); } catch (eLs) {}
+                    });
                 });
-            });
+            } else {
+                window.addEventListener('pageshow', function(ev) {
+                    if (ev && ev.persisted) {
+                        applyAccordionInitialStates();
+                    }
+                });
+            }
 
             var previewAcc = document.getElementById('previewAccordion');
             if (previewAcc) {
@@ -1480,20 +1720,129 @@ String getSubAppInitJs() {
             }
 
             self.setupHostHeaderObserver();
+            self.setupWindowResizeListener();
             self.applySubAppTheme(self.currentTheme);
+
+            self.ensureGeneralSettingsHydrated = function() {
+                if (self._settingsControlsHydrated) return;
+                self._settingsControlsHydrated = true;
+                self.populateFormFields();
+            };
+            self.ensureVisibleGraphsHydrated = function() {
+                if (self._visibleGraphsHydrated) return;
+                self._visibleGraphsHydrated = true;
+                self.renderMetricOrderList();
+            };
+            self.ensureAnnotationsHydrated = function() {
+                if (self._annotationsHydrated) return;
+                self._annotationsHydrated = true;
+                self.renderAnnotationList();
+            };
+            self.ensureGraphSettingsHydrated = function() {
+                self.ensureGeneralSettingsHydrated();
+                self.ensureVisibleGraphsHydrated();
+                self.ensureAnnotationsHydrated();
+            };
+            self.ensureUrlsHydrated = function() {
+                if (self._urlsHydrated) return;
+                self._urlsHydrated = true;
+                self.renderUrls();
+                self.setupCopyButtons();
+            };
+
+            var graphSettingsAcc = document.getElementById('graphSettingsAccordion');
+            var generalSettingsAcc = document.getElementById('generalSettingsAccordion');
+            var visibleGraphsAcc = document.getElementById('visibleGraphsAccordion');
+            var eventAnnotationsAcc = document.getElementById('eventAnnotationsAccordion');
+            if (graphSettingsAcc) {
+                if (graphSettingsAcc.open) {
+                    if (!generalSettingsAcc || generalSettingsAcc.open) self.ensureGeneralSettingsHydrated();
+                    if (visibleGraphsAcc && visibleGraphsAcc.open) self.ensureVisibleGraphsHydrated();
+                    if (eventAnnotationsAcc && eventAnnotationsAcc.open) self.ensureAnnotationsHydrated();
+                } else {
+                    graphSettingsAcc.addEventListener('toggle', function() {
+                        if (graphSettingsAcc.open) {
+                            if (!generalSettingsAcc || generalSettingsAcc.open) self.ensureGeneralSettingsHydrated();
+                            if (visibleGraphsAcc && visibleGraphsAcc.open) self.ensureVisibleGraphsHydrated();
+                            if (eventAnnotationsAcc && eventAnnotationsAcc.open) self.ensureAnnotationsHydrated();
+                        }
+                    });
+                }
+            }
+            if (generalSettingsAcc) {
+                generalSettingsAcc.addEventListener('toggle', function() {
+                    if (generalSettingsAcc.open) self.ensureGeneralSettingsHydrated();
+                });
+                var genSummary = generalSettingsAcc.querySelector('summary');
+                if (genSummary) {
+                    genSummary.addEventListener('mouseenter', function() { self.ensureGeneralSettingsHydrated(); }, { once: true });
+                    genSummary.addEventListener('focusin', function() { self.ensureGeneralSettingsHydrated(); }, { once: true });
+                }
+            }
+            if (visibleGraphsAcc) {
+                visibleGraphsAcc.addEventListener('toggle', function() {
+                    if (visibleGraphsAcc.open) self.ensureVisibleGraphsHydrated();
+                });
+                var vgSummary = visibleGraphsAcc.querySelector('summary');
+                if (vgSummary) {
+                    vgSummary.addEventListener('mouseenter', function() { self.ensureVisibleGraphsHydrated(); }, { once: true });
+                    vgSummary.addEventListener('focusin', function() { self.ensureVisibleGraphsHydrated(); }, { once: true });
+                }
+            }
+            if (eventAnnotationsAcc) {
+                eventAnnotationsAcc.addEventListener('toggle', function() {
+                    if (eventAnnotationsAcc.open) self.ensureAnnotationsHydrated();
+                });
+                var eaSummary = eventAnnotationsAcc.querySelector('summary');
+                if (eaSummary) {
+                    eaSummary.addEventListener('mouseenter', function() { self.ensureAnnotationsHydrated(); }, { once: true });
+                    eaSummary.addEventListener('focusin', function() { self.ensureAnnotationsHydrated(); }, { once: true });
+                }
+            }
+            var urlsAcc = document.getElementById('urlsAccordion');
+            if (urlsAcc) {
+                if (urlsAcc.open) {
+                    self.ensureUrlsHydrated();
+                } else {
+                    urlsAcc.addEventListener('toggle', function() {
+                        if (urlsAcc.open) self.ensureUrlsHydrated();
+                    });
+                }
+            }
+
+            self._onInitialChartsPainted = function() {
+                if (self._idleHydrationScheduled) return;
+                self._idleHydrationScheduled = true;
+                var runIdle = function() {
+                    self.ensureGeneralSettingsHydrated();
+                    self.ensureUrlsHydrated();
+                    if (typeof window.requestIdleCallback === 'function') {
+                        window.requestIdleCallback(function() {
+                            self.ensureVisibleGraphsHydrated();
+                            self.ensureAnnotationsHydrated();
+                        }, { timeout: 1200 });
+                    } else {
+                        setTimeout(function() {
+                            self.ensureVisibleGraphsHydrated();
+                            self.ensureAnnotationsHydrated();
+                        }, 350);
+                    }
+                };
+                if (typeof window.requestIdleCallback === 'function') {
+                    window.requestIdleCallback(runIdle, { timeout: 600 });
+                } else {
+                    setTimeout(runIdle, 250);
+                }
+            };
+
             self.loadSelectedDateFiles();
 
             setTimeout(function() {
-                self.populateFormFields();
-                self.renderMetricOrderList();
-                self.renderAnnotationList();
-                self.renderUrls();
-                self.setupCopyButtons();
                 self.startLivePolling();
                 self.setupVisibilityListener();
                 self.syncHostPageTitleAndHeader();
                 if (window.autoCommitHubitatAppInstall) {
-                    window.autoCommitHubitatAppInstall(self.childId);
+                    window.autoCommitHubitatAppInstall(self.childId, self.installCommitted);
                 }
             }, 0);
         },
@@ -1570,16 +1919,248 @@ String getSubAppInitJs() {
 
             var heightInput = document.getElementById('fsHeightInput');
             if (heightInput) {
-                heightInput.addEventListener('input', function() {
-                    self.fsHeight = self.sanitizeHeight(heightInput.value || '320px');
-                    self.renderAllCharts();
-                    self.onConfigChanged(false);
-                });
-                heightInput.addEventListener('change', function() {
-                    self.fsHeight = self.sanitizeHeight(heightInput.value || '320px');
+                var postAdjustTimer = null;
+                var hasUnrenderedHeightChange = false;
+                var heldNonArrowKeys = {};
+                var arrowHold = { keyDown: false, repeating: false, dir: 0, accelStartTs: 0, nextStepTs: 0, timer: null };
+
+                var getNowMs = function() {
+                    return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+                };
+
+                var isAnyInputKeyHeld = function() {
+                    if (arrowHold.keyDown) return true;
+                    var keys = Object.keys(heldNonArrowKeys);
+                    for (var i = 0; i < keys.length; i++) {
+                        if (heldNonArrowKeys[keys[i]]) return true;
+                    }
+                    return false;
+                };
+
+                var cancelPostAdjustTimer = function() {
+                    if (postAdjustTimer) {
+                        clearTimeout(postAdjustTimer);
+                        postAdjustTimer = null;
+                    }
+                };
+
+                var clearHoldRepeatTimer = function() {
+                    arrowHold.repeating = false;
+                    if (arrowHold.timer) {
+                        clearTimeout(arrowHold.timer);
+                        arrowHold.timer = null;
+                    }
+                };
+
+                var applySettledHeightUpdate = function() {
+                    cancelPostAdjustTimer();
+                    if (!hasUnrenderedHeightChange) return;
+                    var raw = String(heightInput.value || '').trim();
+                    if (!raw || !/^-?\\d+(\\.\\d+)?\\s*(px|%|vh|rem|em)?\$/i.test(raw)) {
+                        return;
+                    }
+                    hasUnrenderedHeightChange = false;
+                    self.fsHeight = self.sanitizeHeight(raw || '320px') || '320px';
                     self.renderAllCharts();
                     self.onConfigChanged(true);
+                };
+
+                var schedulePostReleaseRender = function() {
+                    cancelPostAdjustTimer();
+                    if (!hasUnrenderedHeightChange || isAnyInputKeyHeld()) {
+                        return;
+                    }
+                    postAdjustTimer = setTimeout(function() {
+                        postAdjustTimer = null;
+                        if (isAnyInputKeyHeld()) return;
+                        applySettledHeightUpdate();
+                    }, 300);
+                };
+
+                var stepHeightOnce = function(dir) {
+                    var rawStr = String(heightInput.value || '').trim();
+                    var fallbackStr = String(self.fsHeight || '320px').trim();
+                    var isPct = /%\\s*\$/.test(rawStr) || (rawStr === '' && /%\\s*\$/.test(fallbackStr));
+                    var numMatch = rawStr.match(/-?\\d+(\\.\\d+)?/);
+                    var fbMatch = fallbackStr.match(/-?\\d+(\\.\\d+)?/);
+                    var curVal = numMatch ? parseFloat(numMatch[0]) : (fbMatch ? parseFloat(fbMatch[0]) : (isPct ? 50 : 320));
+                    if (isNaN(curVal)) curVal = isPct ? 50 : 320;
+
+                    var nextFormatted = '320px';
+                    var atCap = false;
+                    if (isPct) {
+                        var rawNextPct = curVal + dir;
+                        var clampedPct = Math.max(0, Math.min(100, Math.round(rawNextPct * 10) / 10));
+                        atCap = (dir < 0 && clampedPct <= 0) || (dir > 0 && clampedPct >= 100);
+                        nextFormatted = ((Math.abs(clampedPct - Math.round(clampedPct)) < 0.001) ? Math.round(clampedPct) : clampedPct) + '%';
+                    } else {
+                        var clampedPx = Math.max(100, Math.min(10000, Math.round(curVal) + dir));
+                        atCap = (dir < 0 && clampedPx <= 100) || (dir > 0 && clampedPx >= 10000);
+                        nextFormatted = clampedPx + 'px';
+                    }
+                    if (heightInput.value !== nextFormatted || self.fsHeight !== nextFormatted) {
+                        heightInput.value = nextFormatted;
+                        self.fsHeight = nextFormatted;
+                        hasUnrenderedHeightChange = true;
+                    }
+                    return { isPct: isPct, atCap: atCap };
+                };
+
+                var releaseArrowHold = function(startDebounce) {
+                    clearHoldRepeatTimer();
+                    arrowHold.keyDown = false;
+                    arrowHold.dir = 0;
+                    if (startDebounce) {
+                        schedulePostReleaseRender();
+                    }
+                };
+
+                var computeAcceleratedIntervalMs = function(isPct, stepTs) {
+                    var heldSec = Math.max(0, (stepTs - arrowHold.accelStartTs) / 1000);
+                    if (isPct) {
+                        return Math.max(8, 190 * Math.pow(0.34, heldSec));
+                    }
+                    return Math.max(0.4, 175 * Math.pow(0.28, heldSec));
+                };
+
+                var runHoldRepeatTick = function() {
+                    arrowHold.timer = null;
+                    if (!arrowHold.keyDown || !arrowHold.repeating) return;
+                    if (document.activeElement !== heightInput || document.hidden) {
+                        heldNonArrowKeys = {};
+                        releaseArrowHold(true);
+                        return;
+                    }
+                    var nowTs = getNowMs();
+                    var stepsThisWake = 0;
+                    while (nowTs >= arrowHold.nextStepTs && stepsThisWake < 12) {
+                        cancelPostAdjustTimer();
+                        var res = stepHeightOnce(arrowHold.dir);
+                        stepsThisWake++;
+                        if (res.atCap) {
+                            clearHoldRepeatTimer();
+                            return;
+                        }
+                        arrowHold.nextStepTs += computeAcceleratedIntervalMs(res.isPct, arrowHold.nextStepTs);
+                    }
+                    if (nowTs > arrowHold.nextStepTs) {
+                        arrowHold.nextStepTs = nowTs;
+                    }
+                    var waitMs = Math.max(0, Math.floor(arrowHold.nextStepTs - getNowMs()));
+                    arrowHold.timer = setTimeout(runHoldRepeatTick, waitMs);
+                };
+
+                heightInput.addEventListener('keydown', function(e) {
+                    cancelPostAdjustTimer();
+                    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') {
+                        if (arrowHold.keyDown) {
+                            releaseArrowHold(false);
+                        }
+                        if (e.key && e.key !== 'Tab' && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Alt' && e.key !== 'Meta') {
+                            heldNonArrowKeys[e.key] = true;
+                        }
+                        return;
+                    }
+                    e.preventDefault();
+                    var dir = (e.key === 'ArrowUp') ? 1 : -1;
+                    if (arrowHold.keyDown && arrowHold.dir === dir) {
+                        return;
+                    }
+                    clearHoldRepeatTimer();
+                    arrowHold.keyDown = true;
+                    arrowHold.dir = dir;
+                    var firstRes = stepHeightOnce(dir);
+                    if (firstRes.atCap) {
+                        return;
+                    }
+                    arrowHold.repeating = true;
+                    arrowHold.timer = setTimeout(function() {
+                        arrowHold.timer = null;
+                        if (!arrowHold.keyDown || !arrowHold.repeating) return;
+                        if (document.activeElement !== heightInput || document.hidden) {
+                            heldNonArrowKeys = {};
+                            releaseArrowHold(true);
+                            return;
+                        }
+                        cancelPostAdjustTimer();
+                        var secondRes = stepHeightOnce(arrowHold.dir);
+                        if (secondRes.atCap) {
+                            clearHoldRepeatTimer();
+                            return;
+                        }
+                        var nowTs = getNowMs();
+                        arrowHold.accelStartTs = nowTs;
+                        var firstRepeatDelay = computeAcceleratedIntervalMs(secondRes.isPct, nowTs);
+                        arrowHold.nextStepTs = nowTs + firstRepeatDelay;
+                        arrowHold.timer = setTimeout(runHoldRepeatTick, Math.max(0, Math.floor(firstRepeatDelay)));
+                    }, 230);
                 });
+
+                heightInput.addEventListener('keyup', function(e) {
+                    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                        var relDir = (e.key === 'ArrowUp') ? 1 : -1;
+                        if (!arrowHold.keyDown || arrowHold.dir === relDir) {
+                            releaseArrowHold(true);
+                        }
+                        return;
+                    }
+                    if (e.key && heldNonArrowKeys[e.key]) {
+                        delete heldNonArrowKeys[e.key];
+                    }
+                    schedulePostReleaseRender();
+                });
+
+                window.addEventListener('blur', function() {
+                    heldNonArrowKeys = {};
+                    if (arrowHold.keyDown) {
+                        releaseArrowHold(true);
+                    } else {
+                        schedulePostReleaseRender();
+                    }
+                });
+
+                document.addEventListener('visibilitychange', function() {
+                    if (document.hidden) {
+                        heldNonArrowKeys = {};
+                        if (arrowHold.keyDown) {
+                            releaseArrowHold(true);
+                        } else {
+                            schedulePostReleaseRender();
+                        }
+                    }
+                });
+
+                heightInput.addEventListener('input', function() {
+                    if (arrowHold.keyDown) {
+                        releaseArrowHold(false);
+                    }
+                    cancelPostAdjustTimer();
+                    var raw = String(heightInput.value || '').trim();
+                    if (!raw || !/^-?\\d+(\\.\\d+)?\\s*(px|%|vh|rem|em)?\$/i.test(raw)) {
+                        return;
+                    }
+                    hasUnrenderedHeightChange = true;
+                    if (!isAnyInputKeyHeld()) {
+                        schedulePostReleaseRender();
+                    }
+                });
+
+                var commitHeightInput = function() {
+                    heldNonArrowKeys = {};
+                    releaseArrowHold(false);
+                    cancelPostAdjustTimer();
+                    var normalized = self.sanitizeHeight(heightInput.value || '320px') || '320px';
+                    var valueDiffers = (heightInput.value !== normalized) || (self.fsHeight !== normalized);
+                    heightInput.value = normalized;
+                    self.fsHeight = normalized;
+                    if (hasUnrenderedHeightChange || valueDiffers) {
+                        hasUnrenderedHeightChange = false;
+                        self.renderAllCharts();
+                        self.onConfigChanged(true);
+                    }
+                };
+                heightInput.addEventListener('change', commitHeightInput);
+                heightInput.addEventListener('blur', commitHeightInput);
             }
 
             self.applySubAppTheme(self.currentTheme);
@@ -1631,7 +2212,10 @@ String getSubAppInitJs() {
                 yScaleSelector: function(v) { self.currentYScale = v; },
                 showTitlesSelector: function(v) { self.showTitles = v; },
                 showStatsSelector: function(v) { self.showStats = v; },
-                syncScrubbingSelector: function(v) { self.enableSyncScrub = (v === 'true'); },
+                syncScrubbingSelector: function(v) {
+                    self.enableSyncScrub = (v === 'true');
+                    if (!self.enableSyncScrub && self.clearSyncScrub) self.clearSyncScrub(null);
+                },
                 zoomPanSelector: function(v) { self.enableZoomPan = (v === 'true'); },
                 layoutSelector: function(v) { self.currentLayout = v; }
             };
@@ -1651,6 +2235,37 @@ String getSubAppInitJs() {
                     });
                 }
             });
+        },
+        setupWindowResizeListener: function() {
+            var self = this;
+            if (self._hasWindowResizeListener) return;
+            self._hasWindowResizeListener = true;
+            var resizeTimer = null;
+            var onWinResize = function() {
+                if (self._pageUnloading) return;
+                if (resizeTimer) clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(function() {
+                    resizeTimer = null;
+                    if (self.renderAllCharts) self.renderAllCharts();
+                }, 100);
+            };
+            window.addEventListener('resize', onWinResize);
+            var topWin = null;
+            try {
+                if (window.top && window.top !== window) {
+                    topWin = window.top;
+                    topWin.addEventListener('resize', onWinResize);
+                }
+            } catch (eTop) { topWin = null; }
+            var cleanupResize = function() {
+                if (resizeTimer) clearTimeout(resizeTimer);
+                window.removeEventListener('resize', onWinResize);
+                if (topWin) {
+                    try { topWin.removeEventListener('resize', onWinResize); } catch (eRm) {}
+                }
+            };
+            window.addEventListener('pagehide', cleanupResize);
+            window.addEventListener('beforeunload', cleanupResize);
         },
         renderUrls: function() {
             var self = this;
@@ -1716,7 +2331,7 @@ String getSubAppInitJs() {
                 if (resp.ok && data && data.success) {
                     self.cfg = data.config;
                     self.urls = data.urls;
-                    self.renderUrls();
+                    if (self._urlsHydrated) self.renderUrls();
                 }
             } catch (err) {
             } finally {
@@ -1784,10 +2399,28 @@ String getSharedChartEndpointConfigJs() {
             return 'update';
         },
         sanitizeHeight: function(val) {
-            if (!val) return '';
+            if (val === undefined || val === null) return '';
             var trimmed = String(val).trim();
-            if (/^\\d+(\\.\\d+)?(px|%|vh|rem|em)?\$/i.test(trimmed)) {
-                return trimmed;
+            if (!trimmed) return '';
+            var m = trimmed.match(/^(-?\\d+(?:\\.\\d+)?)\\s*(px|%|vh|rem|em)?\$/i);
+            if (m) {
+                var num = parseFloat(m[1]);
+                if (isNaN(num)) return '320px';
+                var unit = (m[2] || 'px').toLowerCase();
+                if (unit === '%') {
+                    var clampedPct = Math.max(0, Math.min(100, num));
+                    var cleanPct = (Math.abs(clampedPct - Math.round(clampedPct)) < 0.001) ? Math.round(clampedPct) : Number(clampedPct.toFixed(1));
+                    return cleanPct + '%';
+                }
+                if (unit === 'px') {
+                    var clampedPx = Math.max(100, Math.min(10000, Math.round(num)));
+                    return clampedPx + 'px';
+                }
+                if (unit === 'vh') {
+                    var clampedVh = Math.max(0, Math.min(100, Math.round(num)));
+                    return clampedVh + 'vh';
+                }
+                return Math.max(1, Math.min(1000, Math.round(num))) + unit;
             }
             return '320px';
         },
@@ -2075,9 +2708,22 @@ String getDashboardChartJs(Boolean isStandalone = false) {
         extractRawEvents: function() {
             var self = this;
             if (self.currentAnnotation === 'false' || !self.loadedDataPoints || self.loadedDataPoints.length === 0) return [];
+            var pts = self.loadedDataPoints;
+            var ptsLen = pts.length;
+            var firstEp = ptsLen > 0 ? (pts[0].epoch || 0) : 0;
+            var lastPt = ptsLen > 0 ? pts[ptsLen - 1] : null;
+            var lastEp = lastPt ? (lastPt.epoch || 0) : 0;
+            var lastAnn = lastPt ? String(lastPt.annotation || '') : '';
+            var evSig = String(self.currentAnnotation || 'true') + '|' + ptsLen + '|' + firstEp + '|' + lastEp + '|' + lastAnn + '|' +
+                        JSON.stringify(self.annotationVisibility || {}) + '|' +
+                        JSON.stringify(self.annotationCustomLabels || {}) + '|' +
+                        JSON.stringify(self.annotationColors || {});
+            if (self._rawEventsCacheSig === evSig && Array.isArray(self._rawEventsCacheData)) {
+                return self._rawEventsCacheData;
+            }
             var rawEvents = [];
-            for (var i = 0; i < self.loadedDataPoints.length; i++) {
-                var point = self.loadedDataPoints[i];
+            for (var i = 0; i < ptsLen; i++) {
+                var point = pts[i];
                 var annVal = point.annotation || '';
                 if (typeof annVal === 'string' && annVal.trim().length > 0) {
                     var labels = annVal.split(';');
@@ -2110,7 +2756,70 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 }
             }
             rawEvents.sort(function(a, b) { return a.epoch - b.epoch; });
+            self._rawEventsCacheSig = evSig;
+            self._rawEventsCacheData = rawEvents;
             return rawEvents;
+        },
+        getPreparedMetricSeries: function(k) {
+            var self = this;
+            var gran = String(self.currentGranularity || '60');
+            var rawPts = self.loadedDataPoints || [];
+            var rawLen = rawPts.length;
+            var firstEp = rawLen > 0 ? (rawPts[0].epoch || 0) : 0;
+            var lastPt = rawLen > 0 ? rawPts[rawLen - 1] : null;
+            var lastEp = lastPt ? (lastPt.epoch || 0) : 0;
+            var lastVal = (lastPt && lastPt[k] !== undefined && lastPt[k] !== null) ? String(lastPt[k]) : '';
+            var cacheSig = gran + '|' + rawLen + '|' + firstEp + '|' + lastEp + '|' + lastVal;
+            if (!self._seriesCache) self._seriesCache = {};
+            var hit = self._seriesCache[k];
+            if (hit && hit.sig === cacheSig) {
+                return hit;
+            }
+            var workingPoints = self.getGranularPoints(rawPts, k);
+            var wLen = workingPoints.length;
+            var allRawValues = new Array(wLen);
+            var maxVal = null, minVal = null, sumVal = 0;
+            for (var i = 0; i < wLen; i++) {
+                var rawV = workingPoints[i][k];
+                var numV = (rawV !== undefined && rawV !== null) ? Number(rawV) : 0;
+                allRawValues[i] = numV;
+                if (i === 0) {
+                    maxVal = numV;
+                    minVal = numV;
+                } else {
+                    if (numV > maxVal) maxVal = numV;
+                    if (numV < minVal) minVal = numV;
+                }
+                sumVal += numV;
+            }
+            var avgVal = wLen > 0 ? (sumVal / wLen) : null;
+            var labels, plotValues, finalRenderedPoints;
+            if (wLen > 1000) {
+                var structuredData = new Array(wLen);
+                for (var s = 0; s < wLen; s++) {
+                    structuredData[s] = { x: s, y: allRawValues[s], rawTime: workingPoints[s].time, epoch: workingPoints[s].epoch };
+                }
+                var decimated = self.lttbDownsample(structuredData, 1000);
+                labels = decimated.map(function(d) { return d.rawTime || ''; });
+                plotValues = decimated.map(function(d) { return d.y; });
+                finalRenderedPoints = decimated;
+            } else {
+                labels = workingPoints.map(function(d) { return d.time || ''; });
+                plotValues = allRawValues;
+                finalRenderedPoints = workingPoints;
+            }
+            var entry = {
+                sig: cacheSig,
+                allRawValues: allRawValues,
+                maxVal: maxVal,
+                minVal: minVal,
+                avgVal: avgVal,
+                labels: labels,
+                plotValues: plotValues,
+                finalRenderedPoints: finalRenderedPoints
+            };
+            self._seriesCache[k] = entry;
+            return entry;
         },
         findClosestRenderedIndex: function(renderedPoints, targetEpoch) {
             var low = 0;
@@ -2133,37 +2842,107 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             var diffHigh = Math.abs(Number(renderedPoints[high].epoch) - targetEpoch);
             return (diffLow < diffHigh) ? low : high;
         },
-        buildAnnotations: function(renderedPoints, metricKey, preExtractedEvents, overrideWidth) {
+        resolveCanvasHeightInfo: function(rawHeight) {
+            var hVal = this.sanitizeHeight(rawHeight);
+            if (!hVal) {
+                return { px: 260, style: 'height:260px; max-height:260px;', raw: '260px' };
+            }
+            var getSafeViewportHeight = function() {
+                if (${isStandalone}) {
+                    return Math.max(200, window.innerHeight || document.documentElement.clientHeight || 760);
+                }
+                var vpH = 760;
+                try {
+                    if (window.top && window.top !== window && window.top.innerHeight > 100) {
+                        vpH = window.top.innerHeight;
+                    } else if (window.screen && window.screen.availHeight > 100) {
+                        vpH = Math.round(window.screen.availHeight * 0.85);
+                    } else if (window.innerHeight > 100) {
+                        vpH = Math.min(window.innerHeight, 1080);
+                    }
+                } catch (eVp) {
+                    if (window.screen && window.screen.availHeight > 100) {
+                        vpH = Math.round(window.screen.availHeight * 0.85);
+                    }
+                }
+                return Math.max(200, vpH);
+            };
+            var lower = hVal.toLowerCase();
+            var targetPx = 260;
+            if (lower.slice(-1) === '%') {
+                var pct = Math.max(0, Math.min(100, parseFloat(lower) || 0));
+                if (pct <= 0) {
+                    return { px: 0, style: 'height:0px; max-height:0px; min-height:0px; overflow:hidden; visibility:hidden;', raw: '0%' };
+                }
+                var refH = Math.max(160, getSafeViewportHeight() - 110);
+                targetPx = Math.max(1, Math.round(refH * (pct / 100)));
+                return { px: targetPx, style: 'height:' + targetPx + 'px; max-height:' + targetPx + 'px;', raw: hVal };
+            }
+            if (lower.slice(-2) === 'vh') {
+                var vhVal = Math.max(0, Math.min(100, parseFloat(lower) || 0));
+                if (vhVal <= 0) {
+                    return { px: 0, style: 'height:0px; max-height:0px; min-height:0px; overflow:hidden; visibility:hidden;', raw: '0vh' };
+                }
+                targetPx = Math.max(1, Math.round(getSafeViewportHeight() * (vhVal / 100)));
+                return { px: targetPx, style: 'height:' + targetPx + 'px; max-height:' + targetPx + 'px;', raw: hVal };
+            }
+            if (lower.slice(-3) === 'rem' || lower.slice(-2) === 'em') {
+                var emNum = Math.max(1, parseFloat(lower) || 20);
+                targetPx = Math.max(100, Math.round(emNum * 16));
+                return { px: targetPx, style: 'height:' + targetPx + 'px; max-height:' + targetPx + 'px;', raw: hVal };
+            }
+            targetPx = Math.max(100, Math.min(10000, Math.round(parseFloat(lower) || 320)));
+            return { px: targetPx, style: 'height:' + targetPx + 'px; max-height:' + targetPx + 'px;', raw: targetPx + 'px' };
+        },
+        buildAnnotations: function(renderedPoints, metricKey, preExtractedEvents, overrideWidth, overridePlotHeight) {
             var self = this;
             if (self.currentAnnotation === 'false' || !renderedPoints || renderedPoints.length === 0) return {};
 
             var rawEvents = preExtractedEvents || self.extractRawEvents();
             if (rawEvents.length === 0) return {};
 
+            var canvas = metricKey ? document.getElementById('${canvasPrefix}' + metricKey) : null;
+            var wrapNode = canvas ? canvas.parentElement : null;
+            var existingCh = (metricKey && self.chartInstances) ? self.chartInstances[metricKey] : null;
             var estWidth = overrideWidth || 700;
             if (!overrideWidth) {
-                var canvas = metricKey ? document.getElementById('${canvasPrefix}' + metricKey) : null;
-                if (canvas && canvas.clientWidth > 0) {
-                    estWidth = canvas.clientWidth;
+                if (existingCh && existingCh.chartArea && (existingCh.chartArea.right - existingCh.chartArea.left) > 80) {
+                    estWidth = existingCh.chartArea.right - existingCh.chartArea.left;
+                } else if (wrapNode && wrapNode.clientWidth > 0) {
+                    estWidth = Math.max(180, wrapNode.clientWidth - 56);
                 } else {
                     var container = document.getElementById('${renderTargetContainer}');
                     if (container && container.clientWidth > 0) {
-                        estWidth = container.clientWidth;
+                        var rawW = container.clientWidth;
                         var colsCount = self.sanitizeCols ? self.sanitizeCols(self.layoutCols || self.currentLayout || '1') : (parseInt(self.layoutCols || self.currentLayout || '1', 10) || 1);
                         if (colsCount > 1) {
-                            estWidth = Math.floor(estWidth / colsCount) - 16;
+                            rawW = Math.floor(rawW / colsCount) - 16;
                         }
+                        estWidth = Math.max(180, rawW - 88);
                     } else if (typeof window !== 'undefined' && window.innerWidth > 0) {
-                        estWidth = window.innerWidth - 30;
+                        estWidth = Math.max(180, window.innerWidth - 96);
                     }
                 }
             }
-            estWidth = Math.max(280, estWidth);
+            estWidth = Math.max(180, estWidth);
+
+            var availPlotH = 200;
+            if (overridePlotHeight && overridePlotHeight > 0) {
+                availPlotH = overridePlotHeight;
+            } else if (existingCh && existingCh.chartArea && (existingCh.chartArea.bottom - existingCh.chartArea.top) > 20) {
+                availPlotH = existingCh.chartArea.bottom - existingCh.chartArea.top;
+            } else if (wrapNode && wrapNode.clientHeight > 0) {
+                availPlotH = Math.max(24, wrapNode.clientHeight - 56);
+            }
+            var maxTiers = Math.max(1, Math.floor((availPlotH - 4) / 22));
 
             var totalPoints = Math.max(1, renderedPoints.length);
             var pxPerUnit = estWidth / totalPoints;
 
-            var measurer = document.createElement('canvas').getContext('2d');
+            if (!self._annMeasureCtx) {
+                self._annMeasureCtx = document.createElement('canvas').getContext('2d');
+            }
+            var measurer = self._annMeasureCtx;
             measurer.font = '600 10px system-ui, -apple-system, sans-serif';
 
             var annotations = {};
@@ -2174,14 +2953,30 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 var xPos = closestIndex * pxPerUnit;
                 var textWidth = measurer.measureText(item.label).width;
                 var badgeWidth = textWidth + 14;
+                var badgeLeftEdge = xPos - (badgeWidth / 2);
                 var badgeRightEdge = xPos + (badgeWidth / 2);
 
-                var chosenTier = 0;
-                while (chosenTier < tierRightEdges.length) {
-                    if (xPos >= tierRightEdges[chosenTier] + 6) {
+                var chosenTier = -1;
+                var limit = Math.min(tierRightEdges.length, maxTiers);
+                for (var t = 0; t < limit; t++) {
+                    if (badgeLeftEdge >= tierRightEdges[t] + 6) {
+                        chosenTier = t;
                         break;
                     }
-                    chosenTier++;
+                }
+                if (chosenTier === -1) {
+                    if (tierRightEdges.length < maxTiers) {
+                        chosenTier = tierRightEdges.length;
+                    } else {
+                        var minEdge = Infinity;
+                        chosenTier = 0;
+                        for (var m = 0; m < maxTiers; m++) {
+                            if (tierRightEdges[m] < minEdge) {
+                                minEdge = tierRightEdges[m];
+                                chosenTier = m;
+                            }
+                        }
+                    }
                 }
 
                 tierRightEdges[chosenTier] = badgeRightEdge;
@@ -2306,8 +3101,8 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                         } else {
                             self.metricOrder.splice(newTgtIdx, 0, moved);
                         }
-                        if (self.renderMetricOrderList) self.renderMetricOrderList();
-                        if (self.updateSuggestedSubAppName) self.updateSuggestedSubAppName(false);
+                        if (self._visibleGraphsHydrated && self.renderMetricOrderList) self.renderMetricOrderList();
+                        if (self._settingsControlsHydrated && self.updateSuggestedSubAppName) self.updateSuggestedSubAppName(false);
                         self.renderAllCharts();
                         if (self.onConfigChanged) self.onConfigChanged(true);
                     }
@@ -2319,6 +3114,11 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             if (!window._rcChartLibsReady || typeof Chart === 'undefined' || self._isLoadingFiles) {
                 return;
             }
+            var renderToken = (self._chartRenderToken = (self._chartRenderToken || 0) + 1);
+            if (self._progressiveRenderRaf) {
+                cancelAnimationFrame(self._progressiveRenderRaf);
+                self._progressiveRenderRaf = null;
+            }
             var container = document.getElementById('${renderTargetContainer}');
             if (!container) return;
 
@@ -2329,6 +3129,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 });
                 self.chartInstances = {};
                 container.innerHTML = '<div class="surface-ground border-1 surface-border border-round-lg p-5 text-center text-600 text-sm">No metrics selected to display.</div>';
+                if (self._onInitialChartsPainted) self._onInitialChartsPainted();
                 return;
             }
 
@@ -2357,14 +3158,32 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                                    existingKeys.length !== active.length ||
                                    active.some(function(k, idx) { return existingKeys[idx] !== k; });
 
-            var customHeightStyle = '';
-            var hVal = self.sanitizeHeight(self.customHeight || self.fsHeight);
-            if (hVal) {
-                customHeightStyle = (/^\\d+\$/.test(hVal)) ? ('height:' + hVal + 'px; max-height:' + hVal + 'px;') : ('height:' + hVal + '; max-height:' + hVal + ';');
-            }
-
+            var heightInfo = self.resolveCanvasHeightInfo(self.customHeight || self.fsHeight);
+            var customHeightStyle = heightInfo.style;
             var displayBadges = (self.showStats !== 'false');
             var displayTitles = (self.showTitles !== 'false');
+            var containerW = container.clientWidth || 0;
+            var heightChanged = (self._lastRenderedHeightPx !== undefined && self._lastRenderedHeightPx !== heightInfo.px) ||
+                                (self._lastRenderedHeightRaw !== undefined && self._lastRenderedHeightRaw !== heightInfo.raw);
+            var widthChanged = (self._lastRenderedContainerW !== undefined && containerW > 0 && Math.abs(self._lastRenderedContainerW - containerW) > 2);
+            var chromeChanged = (self._lastShowTitles !== undefined && self._lastShowTitles !== displayTitles) ||
+                                (self._lastShowStats !== undefined && self._lastShowStats !== displayBadges);
+            self._lastRenderedHeightPx = heightInfo.px;
+            self._lastRenderedHeightRaw = heightInfo.raw;
+            if (containerW > 0) self._lastRenderedContainerW = containerW;
+            self._lastShowTitles = displayTitles;
+            self._lastShowStats = displayBadges;
+
+            var hasMissingCanvases = !needsDomRebuild && active.some(function(k) { return !document.getElementById('${canvasPrefix}' + k); });
+            if (hasMissingCanvases) needsDomRebuild = true;
+            var domMatchesActiveCards = !hasSpinner && !zoomStateChanged && !hasMissingCanvases &&
+                                        container.querySelectorAll('.${containerClass}[data-metric]').length === active.length &&
+                                        Array.prototype.every.call(container.querySelectorAll('.${containerClass}[data-metric]'), function(el, idx) {
+                                            return el.getAttribute('data-metric') === active[idx];
+                                        });
+            if (needsDomRebuild && existingKeys.length === 0 && domMatchesActiveCards) {
+                needsDomRebuild = false;
+            }
 
             if (needsDomRebuild) {
                 existingKeys.forEach(function(k) {
@@ -2413,6 +3232,46 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 });
             }
 
+            if (heightInfo.px <= 0) {
+                Object.keys(self.chartInstances).forEach(function(k) {
+                    try { self.chartInstances[k].destroy(); } catch (e) {}
+                });
+                self.chartInstances = {};
+                active.forEach(function(k) {
+                    var workingPts = self.getGranularPoints(self.loadedDataPoints, k);
+                    var rawVals = workingPts.map(function(d) { return (d[k] !== undefined && d[k] !== null) ? Number(d[k]) : 0; });
+                    var maxEl = document.getElementById('badgeMax_' + k);
+                    var minEl = document.getElementById('badgeMin_' + k);
+                    var avgEl = document.getElementById('badgeAvg_' + k);
+                    if (rawVals.length > 0) {
+                        var sumV = rawVals.reduce(function(a, b) { return a + b; }, 0);
+                        if (maxEl) maxEl.textContent = self.formatNumber(Math.max.apply(null, rawVals));
+                        if (minEl) minEl.textContent = self.formatNumber(Math.min.apply(null, rawVals));
+                        if (avgEl) avgEl.textContent = self.formatNumber(sumV / rawVals.length);
+                    } else {
+                        if (maxEl) maxEl.textContent = '--';
+                        if (minEl) minEl.textContent = '--';
+                        if (avgEl) avgEl.textContent = '--';
+                    }
+                });
+                return;
+            }
+
+            if (!needsDomRebuild && (colsChanged || heightChanged || widthChanged || chromeChanged)) {
+                active.forEach(function(k) {
+                    if (self.chartInstances[k]) {
+                        try { self.chartInstances[k].destroy(); } catch (eD) {}
+                        delete self.chartInstances[k];
+                    }
+                    var oldCanvas = document.getElementById('${canvasPrefix}' + k);
+                    var wrapEl = oldCanvas ? oldCanvas.parentElement : null;
+                    if (wrapEl) {
+                        if (customHeightStyle) wrapEl.style.cssText = customHeightStyle;
+                        wrapEl.innerHTML = '<canvas id="${canvasPrefix}' + k + '"></canvas>';
+                    }
+                });
+            }
+
             var isDark = (document.documentElement.getAttribute('data-theme') === 'dark');
             var gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
             var tickColor = isDark ? '#94a3b8' : '#6c757d';
@@ -2432,11 +3291,13 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             var crosshairPlugin = {
                 id: 'syncCrosshairScrubber',
                 afterDraw: function(chart) {
+                    if (!self.enableSyncScrub) return;
                     var idx = (chart._activeCrosshairIndex !== undefined && chart._activeCrosshairIndex !== null) ? chart._activeCrosshairIndex : (chart.tooltip?._active && chart.tooltip._active[0] ? chart.tooltip._active[0].index : null);
                     if (idx !== null && chart.scales.x && chart.getDatasetMeta(0)?.data[idx]) {
                         var x = chart.getDatasetMeta(0).data[idx].x;
                         var topY = chart.scales.y.top;
                         var bottomY = chart.scales.y.bottom;
+                        var darkNow = (document.documentElement.getAttribute('data-theme') === 'dark');
                         var ctx = chart.ctx;
                         ctx.save();
                         ctx.beginPath();
@@ -2444,7 +3305,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                         ctx.lineTo(x, bottomY);
                         ctx.lineWidth = 1;
                         ctx.setLineDash([3, 3]);
-                        ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.45)' : 'rgba(0, 0, 0, 0.35)';
+                        ctx.strokeStyle = darkNow ? 'rgba(255, 255, 255, 0.45)' : 'rgba(0, 0, 0, 0.35)';
                         ctx.stroke();
                         ctx.restore();
                     }
@@ -2452,8 +3313,9 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             };
 
             var rawEvents = self.extractRawEvents();
+            if (!self._lastXRangeSigByMetric) self._lastXRangeSigByMetric = {};
 
-            active.forEach(function(k) {
+            var renderSingleMetricChart = function(k) {
                 var chosenColor = self.sanitizeHexColor(self.metricColors && self.metricColors[k], self.getDefaultColor(k));
                 var bgAlpha = 'rgba(0, 123, 255, 0.15)';
                 if (chosenColor.startsWith('#') && chosenColor.length === 7) {
@@ -2466,48 +3328,49 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 var defaultLabel = self.metricOptions[k] || k;
                 var rawDisplayLabel = (self.metricCustomLabels && self.metricCustomLabels[k] !== undefined && self.metricCustomLabels[k].trim() !== '') ? self.metricCustomLabels[k] : defaultLabel;
 
-                var workingPoints = self.getGranularPoints(self.loadedDataPoints, k);
-                var allRawValues = workingPoints.map(function(d) { return (d[k] !== undefined && d[k] !== null) ? Number(d[k]) : 0; });
+                var prep = self.getPreparedMetricSeries(k);
+                var allRawValues = prep.allRawValues;
 
                 var maxEl = document.getElementById('badgeMax_' + k);
                 var minEl = document.getElementById('badgeMin_' + k);
                 var avgEl = document.getElementById('badgeAvg_' + k);
                 if (allRawValues.length > 0) {
-                    var maxVal = Math.max.apply(null, allRawValues);
-                    var minVal = Math.min.apply(null, allRawValues);
-                    var sumVal = allRawValues.reduce(function(a, b) { return a + b; }, 0);
-                    if (maxEl) maxEl.textContent = self.formatNumber(maxVal);
-                    if (minEl) minEl.textContent = self.formatNumber(minVal);
-                    if (avgEl) avgEl.textContent = self.formatNumber(sumVal / allRawValues.length);
+                    if (maxEl) maxEl.textContent = self.formatNumber(prep.maxVal);
+                    if (minEl) minEl.textContent = self.formatNumber(prep.minVal);
+                    if (avgEl) avgEl.textContent = self.formatNumber(prep.avgVal);
                 } else {
                     if (maxEl) maxEl.textContent = '--';
                     if (minEl) minEl.textContent = '--';
                     if (avgEl) avgEl.textContent = '--';
                 }
 
-                var labels, plotValues, finalRenderedPoints;
-                if (workingPoints.length > 1000) {
-                    var structuredData = workingPoints.map(function(d, idx) { return { x: idx, y: (d[k] !== undefined && d[k] !== null) ? Number(d[k]) : 0, rawTime: d.time, epoch: d.epoch }; });
-                    var decimated = self.lttbDownsample(structuredData, 1000);
-                    labels = decimated.map(function(d) { return d.rawTime || ''; });
-                    plotValues = decimated.map(function(d) { return d.y; });
-                    finalRenderedPoints = decimated;
-                } else {
-                    labels = workingPoints.map(function(d) { return d.time || ''; });
-                    plotValues = allRawValues;
-                    finalRenderedPoints = workingPoints;
-                }
+                var labels = prep.labels;
+                var plotValues = prep.plotValues;
+                var finalRenderedPoints = prep.finalRenderedPoints;
 
                 var yAxisConfig = self.computeYAxisConfig(k, allRawValues, gridColor, tickColor);
 
                 var isDense = plotValues.length > 150;
                 var existingChart = self.chartInstances[k];
-                var chartAnnotations = self.buildAnnotations(finalRenderedPoints, k, rawEvents);
+                var xRangeSig = String(self.currentGranularity || '60') + '|' + String(self.currentFromDate || '') + '|' + String(self.currentToDate || '') + '|' + labels.length;
+                var xRangeChanged = (self._lastXRangeSigByMetric[k] !== undefined && self._lastXRangeSigByMetric[k] !== xRangeSig);
+                self._lastXRangeSigByMetric[k] = xRangeSig;
 
                 if (existingChart) {
-                    existingChart.data.labels = labels;
+                    if (xRangeChanged && typeof existingChart.resetZoom === 'function') {
+                        try { existingChart.resetZoom('none'); } catch (eRz) {}
+                    }
+                    var plotH = (existingChart.chartArea && (existingChart.chartArea.bottom - existingChart.chartArea.top) > 20)
+                        ? (existingChart.chartArea.bottom - existingChart.chartArea.top)
+                        : Math.max(24, heightInfo.px - 56);
+                    var chartAnnotations = self.buildAnnotations(finalRenderedPoints, k, rawEvents, undefined, plotH);
+
+                    if (existingChart._lastSeriesSig !== prep.sig) {
+                        existingChart.data.labels = labels;
+                        existingChart.data.datasets[0].data = plotValues;
+                        existingChart._lastSeriesSig = prep.sig;
+                    }
                     existingChart.data.datasets[0].label = rawDisplayLabel;
-                    existingChart.data.datasets[0].data = plotValues;
                     existingChart.data.datasets[0].borderColor = meta.color;
                     existingChart.data.datasets[0].backgroundColor = meta.bg;
                     existingChart.data.datasets[0].tension = isDense ? 0 : 0.2;
@@ -2517,32 +3380,33 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                         grid: { color: gridColor },
                         ticks: { color: tickColor }
                     });
-                    existingChart.options.scales.y = Object.assign(existingChart.options.scales.y || {}, yAxisConfig);
+                    existingChart.options.scales.y = yAxisConfig;
                     if (!existingChart.options.plugins) {
                         existingChart.options.plugins = {};
                     }
                     existingChart.options.plugins.legend = { display: false };
                     existingChart.options.plugins.annotation = {
+                        animations: false,
                         annotations: chartAnnotations
                     };
                     existingChart.options.plugins.zoom = zoomPluginConfig;
                     existingChart.update('none');
-                    if (colsChanged) {
-                        try { existingChart.resize(); } catch (eRs) {}
-                    }
                 } else {
                     var canvas = document.getElementById('${canvasPrefix}' + k);
                     if (!canvas) return;
+                    var initPlotH = Math.max(24, heightInfo.px - 56);
+                    var chartAnnotations = self.buildAnnotations(finalRenderedPoints, k, rawEvents, undefined, initPlotH);
                     var ctx = canvas.getContext('2d');
                     var pluginsConfig = {
                         legend: { display: false },
-                        annotation: { annotations: chartAnnotations },
+                        annotation: { animations: false, annotations: chartAnnotations },
                         tooltip: {
                             mode: 'index',
                             intersect: false,
                             callbacks: {
                                 label: function(context) {
-                                    var lbl = displayTitles ? (context.dataset.label || '') : '';
+                                    var showT = (self.showTitles !== 'false');
+                                    var lbl = showT ? (context.dataset.label || '') : '';
                                     if (lbl) lbl += ': ';
                                     if (context.parsed.y !== null) lbl += self.formatNumber(context.parsed.y);
                                     return lbl;
@@ -2601,6 +3465,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                             plugins: pluginsConfig
                         }
                     });
+                    newChart._lastSeriesSig = prep.sig;
 
                     canvas.addEventListener('mouseleave', function() {
                         self.clearSyncScrub(null);
@@ -2608,76 +3473,62 @@ String getDashboardChartJs(Boolean isStandalone = false) {
 
                     self.chartInstances[k] = newChart;
                 }
-            });
+            };
+
+            var immediateBudget = Math.max(4, colsCount * 2);
+            var newlyCreated = 0;
+            var deferredKeys = [];
+            for (var aIdx = 0; aIdx < active.length; aIdx++) {
+                var mKey = active[aIdx];
+                if (self.chartInstances[mKey]) {
+                    renderSingleMetricChart(mKey);
+                } else if (newlyCreated < immediateBudget) {
+                    newlyCreated++;
+                    renderSingleMetricChart(mKey);
+                } else {
+                    deferredKeys.push(mKey);
+                }
+            }
+
+            if (deferredKeys.length === 0) {
+                if (self._onInitialChartsPainted) self._onInitialChartsPainted();
+                return;
+            }
+
+            var chunkSize = Math.max(3, colsCount);
+            var pumpDeferred = function() {
+                if (self._chartRenderToken !== renderToken) return;
+                var count = 0;
+                while (deferredKeys.length > 0 && count < chunkSize) {
+                    renderSingleMetricChart(deferredKeys.shift());
+                    count++;
+                }
+                if (deferredKeys.length > 0) {
+                    self._progressiveRenderRaf = requestAnimationFrame(pumpDeferred);
+                } else {
+                    self._progressiveRenderRaf = null;
+                    if (self._onInitialChartsPainted) self._onInitialChartsPainted();
+                }
+            };
+            self._progressiveRenderRaf = requestAnimationFrame(pumpDeferred);
         },
         """
     }
 }
 
-String generateStandaloneHtml(Map savedConfigMap = null) {
-    Map boot = parent.getSubAppBootstrapData(app.id as Long, savedConfigMap) ?: [:]
-    Map metricOptions = (boot.metricOptions instanceof Map) ? (Map) boot.metricOptions : [:]
-    List fileList = (boot.fileList instanceof List) ? (List) boot.fileList : []
-    List availableDates = (boot.availableDates instanceof List) ? (List) boot.availableDates : []
-    Map liveMetrics = (boot.liveMetrics instanceof Map) ? (Map) boot.liveMetrics : [:]
-    List pendingLines = (boot.pendingLines instanceof List) ? (List) boot.pendingLines : []
-    Boolean collectionDisabled = (boot.collectionDisabled == true)
-    Boolean includeZoom = (savedConfigMap?.zoom?.toString() == "true" || params?.zoom?.toString() == "true")
-    String childIdStr = app.id.toString()
-    String childTokenStr = (state.accessToken ?: params?.access_token ?: "").toString()
-    String apiFilePath = "/apps/api/${childIdStr}/api/file?access_token=${childTokenStr}"
-    String apiLivePath = "/apps/api/${childIdStr}/api/live?access_token=${childTokenStr}"
-
-    String liveMetricsJson = groovy.json.JsonOutput.toJson(liveMetrics).replace("</script>", "<\\/script>")
-    String metricOptionsJson = groovy.json.JsonOutput.toJson(metricOptions).replace("</script>", "<\\/script>")
-    String availableDatesJson = groovy.json.JsonOutput.toJson(availableDates).replace("</script>", "<\\/script>")
-    String fileListJson = groovy.json.JsonOutput.toJson(fileList).replace("</script>", "<\\/script>")
-    String pendingLinesJson = groovy.json.JsonOutput.toJson(pendingLines).replace("</script>", "<\\/script>")
-    String savedConfigJson = groovy.json.JsonOutput.toJson(savedConfigMap ?: [:]).replace("</script>", "<\\/script>")
-
-    StringBuilder sb = new StringBuilder()
-    sb.append("""
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Hub Metric Graphing</title>
-            <link rel="stylesheet" href="/ui2/css/primevue.min.css">
-            <link rel="stylesheet" href="/ui2/css/primeflex.min.css">
-            <link rel="stylesheet" href="/ui2/css/fontawesome.min.css">
-            <link rel="stylesheet" href="/ui2/css/fontawesome-regular.min.css">
-            ${boot.headLinks ?: ""}
-            ${getSharedChartPreloadLinks(includeZoom)}
-            <style class="rc-theme-style">
-    """)
-    sb.append(boot.cssBlock ?: "")
-    sb.append("\n")
-    sb.append(getSubAppCssBlock())
-    sb.append("""
-                body { background-color: var(--surface-ground, #f4f6f9); color: var(--text-color, #212529); padding: 15px; margin: 0; font-family: var(--font-family, Roboto, system-ui, -apple-system, sans-serif); transition: background-color 0.2s ease, color 0.2s ease; }
-                .chart-card { background: var(--surface-card, #ffffff); border-radius: 0.5rem; padding: 15px; border: 1px solid var(--surface-border, #dee2e6); }
-            </style>
-        </head>
-        <body>
-            <div class="w-full p-0" id="chartsContainer"></div>
-            <script>
-            (function() {
-    """)
-    sb.append(boot.jsPrelude ?: "")
-    sb.append("\n")
-    sb.append(getSubAppJsPrelude())
-    sb.append("""
-                var StandaloneApp = {
-                    apiFilePath: '${apiFilePath}',
-                    apiLivePath: '${apiLivePath}',
-                    metricOptions: ${metricOptionsJson},
-                    availableDates: ${availableDatesJson},
-                    liveMetrics: ${liveMetricsJson},
-                    fileList: ${fileListJson},
-                    pendingLines: ${pendingLinesJson},
-                    savedConfig: ${savedConfigJson},
-                    collectionDisabled: ${collectionDisabled},
+String getChildStandaloneBundleJs() {
+    String modeSuffix = (parent?.getModeAnnotationCatalogEntries()?.keySet()?.join("_") ?: "")
+    return getCachedChildStaticString("childStandaloneBundleJs_${modeSuffix}") {
+        Map pBoot = parent?.getSubAppBootstrapData(null, null) ?: [:]
+        StringBuilder b = new StringBuilder(32768)
+        b.append(pBoot.jsPrelude ?: "")
+        b.append("\n")
+        b.append(getSubAppJsPrelude())
+        b.append("\nwindow._rcMountMetricStandalone_${CHILD_STATIC_VERSION} = function(boot) {\n")
+        b.append("if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;\n")
+        b.append("""
+                var StandaloneApp = Object.assign({
+                    dataRevision: 1,
                     chartInstances: {},
                     loadedDataPoints: [],
                     metricColors: {},
@@ -2688,20 +3539,38 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
                     enableZoomPan: false,
                     enableSyncScrub: true,
                     init: function() {
+                        var self = this;
+                        var pn = window.location.pathname || '';
+                        if (/\\/fullscreen\\/?\$/.test(pn) && self.queryTokenEnc !== undefined) {
+                            var baseP = pn.replace(/\\/fullscreen\\/?\$/, '');
+                            var tq = self.queryTokenEnc ? ('?access_token=' + self.queryTokenEnc) : '';
+                            self.apiFilePath = baseP + '/api/file' + tq;
+                            self.apiFilesBatchPath = baseP + '/api/filesBatch' + tq;
+                            self.apiLivePath = baseP + '/api/live' + tq;
+                        }
                         this.setupAnnotationsState();
                         this.applyEndpointConfigOrParams('');
                         this.applyThemeAttribute(this.currentTheme);
                         this.loadSelectedDateFiles();
                         this.startLivePolling();
                         this.setupVisibilityListener();
+                        var fsResizeTimer = null;
+                        window.addEventListener('resize', function() {
+                            if (fsResizeTimer) clearTimeout(fsResizeTimer);
+                            fsResizeTimer = setTimeout(function() {
+                                fsResizeTimer = null;
+                                self.renderAllCharts();
+                            }, 100);
+                        });
                     },
-    """)
-    sb.append(boot.dataAndLiveJs ?: "")
-    sb.append("\n")
-    sb.append(getSharedChartEndpointConfigJs())
-    sb.append("\n")
-    sb.append(getDashboardChartJs(true))
-    sb.append("""};
+        """)
+        b.append(pBoot.dataAndLiveJs ?: "")
+        b.append("\n")
+        b.append(getSharedChartEndpointConfigJs())
+        b.append("\n")
+        b.append(getDashboardChartJs(true))
+        b.append("""
+                }, boot || {});
                 window.DashboardApp = StandaloneApp;
                 StandaloneApp.init();
                 var initLibs = [
@@ -2717,15 +3586,12 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
                 loadScriptChain(initLibs, function() {
                     StandaloneApp.renderAllCharts();
                 });
-            })();
-            </script>
-        </body>
-        </html>
-    """)
-    return sb.toString()
+        };""")
+        b.toString()
+    }
 }
 
-String generateSvgHtml(Map savedConfigMap = null) {
+String generateStandaloneHtml(Map savedConfigMap = null) {
     Map boot = parent.getSubAppBootstrapData(app.id as Long, savedConfigMap) ?: [:]
     Map metricOptions = (boot.metricOptions instanceof Map) ? (Map) boot.metricOptions : [:]
     List fileList = (boot.fileList instanceof List) ? (List) boot.fileList : []
@@ -2733,54 +3599,89 @@ String generateSvgHtml(Map savedConfigMap = null) {
     Map liveMetrics = (boot.liveMetrics instanceof Map) ? (Map) boot.liveMetrics : [:]
     List pendingLines = (boot.pendingLines instanceof List) ? (List) boot.pendingLines : []
     Boolean collectionDisabled = (boot.collectionDisabled == true)
+    Boolean includeZoom = (savedConfigMap?.zoom?.toString() == "true" || params?.zoom?.toString() == "true")
+    Integer dataRev = (boot.dataRevision ?: 1) as Integer
+    String hubTz = (boot.hubTimeZone ?: "UTC").toString()
     String childIdStr = app.id.toString()
     String childTokenStr = (state.accessToken ?: params?.access_token ?: "").toString()
-    String apiFilePath = "/apps/api/${childIdStr}/api/file?access_token=${childTokenStr}"
-    String apiLivePath = "/apps/api/${childIdStr}/api/live?access_token=${childTokenStr}"
+    String tokenEnc = URLEncoder.encode(childTokenStr, "UTF-8")
+    String apiFilePath = "/apps/api/${childIdStr}/api/file?access_token=${tokenEnc}"
+    String apiFilesBatchPath = "/apps/api/${childIdStr}/api/filesBatch?access_token=${tokenEnc}"
+    String apiLivePath = "/apps/api/${childIdStr}/api/live?access_token=${tokenEnc}"
 
-    String liveMetricsJson = groovy.json.JsonOutput.toJson(liveMetrics).replace("</script>", "<\\/script>")
-    String metricOptionsJson = groovy.json.JsonOutput.toJson(metricOptions).replace("</script>", "<\\/script>")
-    String availableDatesJson = groovy.json.JsonOutput.toJson(availableDates).replace("</script>", "<\\/script>")
-    String fileListJson = groovy.json.JsonOutput.toJson(fileList).replace("</script>", "<\\/script>")
-    String pendingLinesJson = groovy.json.JsonOutput.toJson(pendingLines).replace("</script>", "<\\/script>")
-    String savedConfigJson = groovy.json.JsonOutput.toJson(savedConfigMap ?: [:]).replace("</script>", "<\\/script>")
+    String bootJson = groovy.json.JsonOutput.toJson([
+        parentId          : (boot.parentId ?: "").toString(),
+        hubTimeZone       : hubTz,
+        dataRevision      : dataRev,
+        queryTokenEnc     : tokenEnc,
+        apiFilePath       : apiFilePath,
+        apiFilesBatchPath : apiFilesBatchPath,
+        apiLivePath       : apiLivePath,
+        metricOptions     : metricOptions,
+        availableDates    : availableDates,
+        liveMetrics       : liveMetrics,
+        fileList          : fileList,
+        pendingLines      : pendingLines,
+        savedConfig       : (savedConfigMap ?: [:]),
+        collectionDisabled: collectionDisabled
+    ]).replace("</script>", "<\\/script>")
 
-    StringBuilder sb = new StringBuilder()
-    sb.append("""
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-            <meta charset="utf-8">
-            <title>Hubitat Metric SVG Export</title>
-            <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-            ${getSharedChartPreloadLinks(false)}
-            <style>
-                body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: auto; background: transparent; font-family: system-ui, -apple-system, sans-serif; }
-                #svgOutputContainer { width: 100%; min-height: 100%; display: flex; align-items: flex-start; justify-content: center; }
-                #svgOutputContainer svg { width: 100%; height: auto; display: block; }
-                #exportCanvasHost { position: fixed; left: -10000px; top: 0; pointer-events: none; opacity: 0; }
-            </style>
-        </head>
-        <body>
-            <div id="svgOutputContainer"></div>
-            <div id="exportCanvasHost"></div>
-            <script>
-            (function() {
-    """)
-    sb.append(boot.jsPrelude ?: "")
-    sb.append("\n")
-    sb.append(getSubAppJsPrelude())
-    sb.append("""
-                var SvgExportApp = {
-                    apiFilePath: '${apiFilePath}',
-                    apiLivePath: '${apiLivePath}',
-                    metricOptions: ${metricOptionsJson},
-                    availableDates: ${availableDatesJson},
-                    liveMetrics: ${liveMetricsJson},
-                    fileList: ${fileListJson},
-                    pendingLines: ${pendingLinesJson},
-                    savedConfig: ${savedConfigJson},
-                    collectionDisabled: ${collectionDisabled},
+    String parentStaticVer = (boot.staticVersion ?: "v55").toString()
+    String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
+    String mountFn = "_rcMountMetricStandalone_${CHILD_STATIC_VERSION}"
+    String relCssUrl = "api/asset?k=child_css&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&access_token=${tokenEnc}"
+    String relJsUrl = "api/asset?k=standalone_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
+
+    StringBuilder sb = new StringBuilder(8192)
+    sb.append("""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hub Metric Graphing</title>
+<link rel="stylesheet" href="/ui2/css/primevue.min.css">
+<link rel="stylesheet" href="/ui2/css/primeflex.min.css">
+<link rel="stylesheet" href="/ui2/css/fontawesome.min.css">
+<link rel="stylesheet" href="/ui2/css/fontawesome-regular.min.css">
+${boot.headLinks ?: ""}
+${getSharedChartPreloadLinks(includeZoom)}""")
+    if (childTokenStr) {
+        sb.append("""<link rel="stylesheet" href="${relCssUrl}">""")
+    } else {
+        sb.append("<style class=\"rc-theme-style\">")
+        sb.append(boot.cssBlock ?: "")
+        sb.append("\n")
+        sb.append(getSubAppCssBlock())
+        sb.append("</style>")
+    }
+    sb.append("""<style>body{background-color:var(--surface-ground,#f4f6f9);color:var(--text-color,#212529);padding:15px;margin:0;font-family:var(--font-family,Roboto,system-ui,-apple-system,sans-serif);transition:background-color 0.2s ease,color 0.2s ease}.chart-card{background:var(--surface-card,#ffffff);border-radius:0.5rem;padding:15px;border:1px solid var(--surface-border,#dee2e6)}</style>
+</head>
+<body>
+<div class="w-full p-0" id="chartsContainer"></div>""")
+    if (childTokenStr) {
+        sb.append("""<script>(function(){var b=${bootJson},fn='${mountFn}';var s=document.createElement('script');s.src='${relJsUrl}';s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>""")
+    } else {
+        sb.append("<script>(function(){")
+        sb.append(getChildStandaloneBundleJs())
+        sb.append("\nwindow['${mountFn}'](${bootJson});})();</script>")
+    }
+    sb.append("</body></html>")
+    return sb.toString()
+}
+
+String getChildSvgBundleJs() {
+    String modeSuffix = (parent?.getModeAnnotationCatalogEntries()?.keySet()?.join("_") ?: "")
+    return getCachedChildStaticString("childSvgBundleJs_${modeSuffix}") {
+        Map pBoot = parent?.getSubAppBootstrapData(null, null) ?: [:]
+        StringBuilder b = new StringBuilder(32768)
+        b.append(pBoot.jsPrelude ?: "")
+        b.append("\n")
+        b.append(getSubAppJsPrelude())
+        b.append("\nwindow._rcMountMetricSvg_${CHILD_STATIC_VERSION} = function(boot) {\n")
+        b.append("if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;\n")
+        b.append("""
+                var SvgExportApp = Object.assign({
+                    dataRevision: 1,
                     loadedDataPoints: [],
                     metricColors: {},
                     metricCustomLabels: {},
@@ -2788,20 +3689,37 @@ String generateSvgHtml(Map savedConfigMap = null) {
                     annotationColors: {},
                     annotationCustomLabels: {},
                     init: function() {
+                        var self = this;
+                        var pn = window.location.pathname || '';
+                        if (/\\/svg\\/?\$/.test(pn) && self.queryTokenEnc !== undefined) {
+                            var baseP = pn.replace(/\\/svg\\/?\$/, '');
+                            var tq = self.queryTokenEnc ? ('?access_token=' + self.queryTokenEnc) : '';
+                            self.apiFilePath = baseP + '/api/file' + tq;
+                            self.apiFilesBatchPath = baseP + '/api/filesBatch' + tq;
+                            self.apiLivePath = baseP + '/api/live' + tq;
+                        }
                         this.setupAnnotationsState();
                         this.applyEndpointConfigOrParams('');
                         this.applyThemeAttribute(this.currentTheme);
                         this.loadSelectedDateFiles();
                         this.startLivePolling();
                         this.setupVisibilityListener();
+                        var fsResizeTimer = null;
+                        window.addEventListener('resize', function() {
+                            if (fsResizeTimer) clearTimeout(fsResizeTimer);
+                            fsResizeTimer = setTimeout(function() {
+                                fsResizeTimer = null;
+                                self.renderAllCharts();
+                            }, 100);
+                        });
                     },
-    """)
-    sb.append(boot.dataAndLiveJs ?: "")
-    sb.append("\n")
-    sb.append(getSharedChartEndpointConfigJs())
-    sb.append("\n")
-    sb.append(getDashboardChartJs(true))
-    sb.append("""
+        """)
+        b.append(pBoot.dataAndLiveJs ?: "")
+        b.append("\n")
+        b.append(getSharedChartEndpointConfigJs())
+        b.append("\n")
+        b.append(getDashboardChartJs(true))
+        b.append("""
                     renderAllCharts: function() {
                         var self = this;
                         if (!window._rcChartLibsReady || typeof Chart === 'undefined' || self._isLoadingFiles) {
@@ -2827,14 +3745,23 @@ String generateSvgHtml(Map savedConfigMap = null) {
                         }
 
                         var colsCount = self.sanitizeCols ? self.sanitizeCols(self.layoutCols || self.currentLayout || '1') : (parseInt(self.layoutCols || self.currentLayout || '1', 10) || 1);
-                        var isGrid = (colsCount > 1);
                         var rowsCount = Math.ceil(active.length / colsCount);
 
                         var cardW = (colsCount === 1) ? 800 : ((colsCount === 2) ? 580 : 480);
                         var cardH = 400;
-                        var parsedH = parseInt(self.customHeight, 10);
-                        if (!isNaN(parsedH) && parsedH >= 140) {
-                            cardH = parsedH;
+                        var hRaw = String(self.customHeight || '').trim();
+                        if (/%\$/.test(hRaw)) {
+                            var pctVal = Math.max(0, Math.min(100, parseFloat(hRaw) || 0));
+                            if (pctVal <= 0) {
+                                container.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1" width="100%" height="0"></svg>';
+                                return;
+                            }
+                            cardH = Math.max(100, Math.round(760 * (pctVal / 100)));
+                        } else {
+                            var parsedH = parseInt(hRaw, 10);
+                            if (!isNaN(parsedH) && parsedH >= 100) {
+                                cardH = Math.min(10000, parsedH);
+                            }
                         }
                         var pad = 12;
                         var gap = 14;
@@ -2895,7 +3822,7 @@ String generateSvgHtml(Map savedConfigMap = null) {
 
                             var yAxisConfig = self.computeYAxisConfig(k, allRawValues, gridColor, tickColor);
                             var isDense = plotValues.length > 150;
-                            var chartAnnotations = self.buildAnnotations(finalRenderedPoints, k, rawEvents, cardW - 30);
+                            var chartAnnotations = self.buildAnnotations(finalRenderedPoints, k, rawEvents, cardW - 30, Math.max(24, cardH - 70));
 
                             var canvas = document.createElement('canvas');
                             canvas.width = cardW;
@@ -2961,7 +3888,7 @@ String generateSvgHtml(Map savedConfigMap = null) {
                                             font: { size: 12, weight: '500' },
                                             padding: { bottom: 8 }
                                         },
-                                        annotation: { annotations: chartAnnotations }
+                                        annotation: { animations: false, annotations: chartAnnotations }
                                     }
                                 }
                             });
@@ -2975,7 +3902,7 @@ String generateSvgHtml(Map savedConfigMap = null) {
                         svgParts.push('</svg>');
                         container.innerHTML = svgParts.join('');
                     }
-                };
+                }, boot || {});
                 window.DashboardApp = SvgExportApp;
                 SvgExportApp.init();
                 loadScriptChain([
@@ -2984,10 +3911,74 @@ String generateSvgHtml(Map savedConfigMap = null) {
                 ], function() {
                     SvgExportApp.renderAllCharts();
                 });
-            })();
-            </script>
-        </body>
-        </html>
-    """)
+        };""")
+        b.toString()
+    }
+}
+
+String generateSvgHtml(Map savedConfigMap = null) {
+    Map boot = parent.getSubAppBootstrapData(app.id as Long, savedConfigMap) ?: [:]
+    Map metricOptions = (boot.metricOptions instanceof Map) ? (Map) boot.metricOptions : [:]
+    List fileList = (boot.fileList instanceof List) ? (List) boot.fileList : []
+    List availableDates = (boot.availableDates instanceof List) ? (List) boot.availableDates : []
+    Map liveMetrics = (boot.liveMetrics instanceof Map) ? (Map) boot.liveMetrics : [:]
+    List pendingLines = (boot.pendingLines instanceof List) ? (List) boot.pendingLines : []
+    Boolean collectionDisabled = (boot.collectionDisabled == true)
+    Integer dataRev = (boot.dataRevision ?: 1) as Integer
+    String hubTz = (boot.hubTimeZone ?: "UTC").toString()
+    String childIdStr = app.id.toString()
+    String childTokenStr = (state.accessToken ?: params?.access_token ?: "").toString()
+    String tokenEnc = URLEncoder.encode(childTokenStr, "UTF-8")
+    String apiFilePath = "/apps/api/${childIdStr}/api/file?access_token=${tokenEnc}"
+    String apiFilesBatchPath = "/apps/api/${childIdStr}/api/filesBatch?access_token=${tokenEnc}"
+    String apiLivePath = "/apps/api/${childIdStr}/api/live?access_token=${tokenEnc}"
+
+    String bootJson = groovy.json.JsonOutput.toJson([
+        parentId          : (boot.parentId ?: "").toString(),
+        hubTimeZone       : hubTz,
+        dataRevision      : dataRev,
+        queryTokenEnc     : tokenEnc,
+        apiFilePath       : apiFilePath,
+        apiFilesBatchPath : apiFilesBatchPath,
+        apiLivePath       : apiLivePath,
+        metricOptions     : metricOptions,
+        availableDates    : availableDates,
+        liveMetrics       : liveMetrics,
+        fileList          : fileList,
+        pendingLines      : pendingLines,
+        savedConfig       : (savedConfigMap ?: [:]),
+        collectionDisabled: collectionDisabled
+    ]).replace("</script>", "<\\/script>")
+
+    String parentStaticVer = (boot.staticVersion ?: "v55").toString()
+    String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
+    String mountFn = "_rcMountMetricSvg_${CHILD_STATIC_VERSION}"
+    String relJsUrl = "api/asset?k=svg_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
+
+    StringBuilder sb = new StringBuilder(4096)
+    sb.append("""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hubitat Metric SVG Export</title>
+${getSharedChartPreloadLinks(false)}
+<style>
+body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: auto; background: transparent; font-family: system-ui, -apple-system, sans-serif; }
+#svgOutputContainer { width: 100%; min-height: 100%; display: flex; align-items: flex-start; justify-content: center; }
+#svgOutputContainer svg { width: 100%; height: auto; display: block; }
+#exportCanvasHost { position: fixed; left: -10000px; top: 0; pointer-events: none; opacity: 0; }
+</style>
+</head>
+<body>
+<div id="svgOutputContainer"></div>
+<div id="exportCanvasHost"></div>""")
+    if (childTokenStr) {
+        sb.append("""<script>(function(){var b=${bootJson},fn='${mountFn}';var s=document.createElement('script');s.src='${relJsUrl}';s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>""")
+    } else {
+        sb.append("<script>(function(){")
+        sb.append(getChildSvgBundleJs())
+        sb.append("\nwindow['${mountFn}'](${bootJson});})();</script>")
+    }
+    sb.append("</body></html>")
     return sb.toString()
 }

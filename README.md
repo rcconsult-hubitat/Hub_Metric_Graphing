@@ -1,6 +1,6 @@
 # Hub Metric Graphing for Hubitat Elevation
 
-**Hub Metric Graphing** (`rcHubMetricGraph`) is a self-contained, zero-external-server diagnostic telemetry and graphing suite for **Hubitat Elevation**. It continuously records 12 internal hub and network health metrics at 1-minute resolution, automatically annotates key system lifecycle events, stores up to 10 years of compressed history directly in Hubitat File Manager (~10 KB/day), and renders interactive multi-graph views as well as standalone SVG images for any dashboard.
+**Hub Metric Graphing** (`rcHubMetricGraph`) lets you monitor your **Hubitat Elevation** hub's health, memory, CPU, database growth, network quality, and system events over time—directly on your hub with no external servers required. Build customizable interactive or crisp `2x` HiDPI SVG graphs and embed them into any dashboard using a simple shortlink or custom URL parameters.
 
 ---
 
@@ -13,7 +13,7 @@
 3. **Zero External Servers & Zero Database Bloat**
    Traditional graphing setups require maintaining external hardware (Raspberry Pi / NAS running InfluxDB, Grafana, or Node-RED), while storing time-series samples inside Hubitat `state` or virtual device attributes bloats the internal H2 database and slows nightly backups. Hub Metric Graphing runs 100% locally on the hub and writes directly to **Hubitat File Manager** using RAM write-buffering and nightly **Columnar Delta v2 + GZIP** compression (~10 KB per full day of 1,440 samples).
 4. **Drop-In Dashboard & Wall-Tablet Visualization**
-   Through dedicated **Child Graph View Sub-Apps**, you can build unlimited custom views—each exposing both an interactive **Fullscreen Chart.js** web view (with synchronized crosshairs, tooltips, and zoom/pan) and a lightweight, zero-JavaScript **SVG Image URL** that embeds cleanly into Hubitat Dashboards, SharpTools, HD+, ActionTiles, or wall-mounted tablets with automatic Light/Dark theme support.
+   Through dedicated **Graph View** child sub-apps, you can build unlimited custom views—each providing both an interactive **Fullscreen Chart.js** page and a responsive `2x` HiDPI **SVG** view, configurable via a permanent **Shortlink** or dynamic **URL query parameters** for Hubitat Dashboards, SharpTools, HD+, ActionTiles, or wall tablets.
 
 ---
 
@@ -35,10 +35,11 @@ The parent app subscribes to hub location events and monitors internal hub/radio
 - **Wireless Radios**: Zigbee radio on/off (`zigbee_on`, `zigbee_off`), Z-Wave radio on/off (`zwave_on`, `zwave_off`), and Matter online/offline (`matter_on`, `matter_off`).
 - **Location Modes**: Dynamic annotations for all configured hub modes (`mode = Day`, `mode = Night`, `mode = Away`, etc.).
 
-### 4. Parent / Child Sub-App Architecture & Endpoint Security
-- **Parent App (`Hub Metric Graphing`)**: Features `installOnOpen` one-step setup, native Hubitat UI2 styling, background collection, retention, live telemetry inspection, data import/export, retroactive event import, and child view lifecycle.
-- **Child App (`Hub Metric Graphing View`)**: Each saved view is an independent child app instance with its own isolated OAuth `access_token` and `editor_key`. Updating a child view's settings immediately updates its **Compact Fullscreen** and **Compact SVG** URLs without needing to edit dashboard tiles.
-- **Hardened Endpoints & Log Hygiene**: All API, Fullscreen, and SVG endpoints enforce constant-time token validation (`MessageDigest.isEqual`), strict filename allowlist patterns, HTML/JSON sanitization, a 20 MB GZIP decompression ceiling, and automatic credential/token redaction in logs.
+### 4. Parent / Child Sub-App Architecture, Speed & Endpoint Security
+- **Parent App (`Hub Metric Graphing`)**: Features `installOnOpen` one-step setup, native Hubitat UI2 styling, background collection, retention, live telemetry inspection, data import/export, retroactive event import with live progress reporting, and Graph View management.
+- **Child App (`Hub Metric Graphing View`)**: Each saved view is an independent child app with its own isolated OAuth `access_token` and `editor_key`, interactive Chart.js editor/fullscreen endpoint, and `2x` HiDPI SVG export endpoint.
+- **Fast Multi-Month Loading & Multi-Tier Caching**: Combines a batched multi-day API (`/api/filesBatch`), a 45-day server RAM historical cache, immutable HTTP caching on versioned CSS/JS bundles and completed daily archives, and a **browser IndexedDB day cache** (automatically invalidated via `dataRevision` whenever data is imported, backfilled, or cleared) with progressive rendering and flash-free theme startup.
+- **Hardened Endpoints & Log Hygiene**: Enforces constant-time token validation (`MessageDigest.isEqual`), strict filename allowlist patterns, HTML/JSON sanitization, a 20 MB GZIP decompression ceiling, and automatic credential/token redaction in logs (with 30-minute automatic debug shutoff).
 
 ---
 
@@ -83,19 +84,20 @@ The **Metrics to Collect** section includes a searchable Hubitat UI2 metric pick
 | | **Hub Uptime (Seconds)** | `Enabled` | Continuous elapsed seconds since the last hub boot. |
 | | **Local Storage Utilization (MB)** | `Enabled` | Total space consumed in Hubitat local File Manager storage. |
 | | **Total Java (MB)** | `Enabled` | Allocated JVM heap size in megabytes. |
+| **Graph Views** | **Remember Expanded/Collapsed Accordions** | `Enabled` | Remembers expanded/collapsed accordions when opening a Graph View (when disabled, all accordions start minimized except Preview). |
 | **Security & OAuth Token** | **Regenerate OAuth Token** | *Action button* | Immediately revokes the parent app's current OAuth `access_token` and issues a new one. |
-| **Logging** | **Enable Debug Logging** | `Disabled` | Enables verbose diagnostic trace messages in Hubitat **Logs** (tokens and keys are automatically redacted). |
+| **Logging** | **Enable Debug Logging** | `Disabled` | Enables verbose diagnostic trace messages in Hubitat **Logs** and automatically turns off after 30 minutes (tokens and keys are automatically redacted). |
 
 ### Parent App — Main Dashboard Panels
-- **Overview KPI Cards**: Displays active tracked metric count, total configured Graph Sub-Apps, recorded days/files count, last read timestamp, and active retention policy.
-- **Sub App Management**:
-  - View, **Open**, or **Delete** existing **Hub Metric Graphing View** child sub-apps.
-  - Create a new view by entering an optional label and clicking **Save** or **Save and Open new Sub App**.
+- **Overview KPI Cards**: Displays active tracked metric count, total configured Graph Views, recorded days/files count, last read timestamp, and active retention policy.
+- **Graph View Management**:
+  - View (including a summary of **Visible Graphs** per view), click to open, or **Delete** existing **Hub Metric Graphing View** child sub-apps.
+  - Create a new view by entering an optional label and clicking **Save** or **Save and Open View**.
 - **Live Values**: Real-time table showing the latest sampled reading for every enabled metric.
 - **File Management**:
   - **Export Metric Data**: Select any recorded `From` / `To` date range and download combined records as **JSON** or **CSV** (including event annotations).
   - **Import Metric Data**: Upload external `.json` or `.csv` backups into Hubitat File Manager (merges by timestamp, overwriting duplicate timestamps with imported values).
-  - **Import Events Retroactively**: Scans Hubitat's Location Event log and local backup records to backfill past reboots, firmware updates, cloud backups/failures, local backups, mode changes, and Zigbee radio on/off events into existing daily metric files.
+  - **Import Events Retroactively**: Scans Hubitat's Location Event log and local backup records to backfill past reboots, firmware updates, cloud backups/failures, local backups, mode changes, and Zigbee radio on/off events into existing daily metric files with live progress status (`✓ Backfilled X events (Y days)`).
   - **Hubitat File Manager**: Quick shortcut to `/hub/fileManager`.
   - **Reset Storage (`Clear All Data`)**: Confirmation-protected wipe of all `rc_hub_metrics_*` files and caches.
 
@@ -103,12 +105,12 @@ The **Metrics to Collect** section includes a searchable Hubitat UI2 metric pick
 
 ### Child App — Graph View Settings (`Hub Metric Graphing View`)
 
-Each child view includes three collapsible sections: **Graph Settings**, **Preview** (live interactive preview), and **Urls for fullscreen and SVG image**.
+Each child view includes three collapsible sections: **Graph Settings**, **Preview** (live interactive preview), and **Fullscreen and SVG Image URLs**.
 
 #### 1. General Settings
 | Setting | Options / Format | Default | Description |
 | :--- | :--- | :--- | :--- |
-| **Sub-App Name** | Free text (up to 100 chars) | Auto-named | Updates the child app's label in Hubitat's **Apps** list and view headers. |
+| **Graph View Name** | Free text (up to 100 chars) | Auto-named | Updates the child app's label in Hubitat's **Apps** list and view headers. |
 | **Date Range** | `Latest Day`, `Latest Week`, `Latest Month`, `Latest Year`, `Specific Date Range...` | `Latest Month` | Time window of daily `.json` / `.json.gz` files to load and plot. |
 | **View Granularity** | `Raw (1m)`, `5-Minute Average`, `15-Minute Average`, `1-Hour Average` | `1-Hour Average` | Downsamples data over 5, 15, or 60-minute buckets to smooth noise and accelerate multi-month views. |
 | **Y-Axis Scaling** | `Full Range`, `Adjusted Range (±10%)` | `Adjusted Range (±10%)` | `Full Range` anchors the Y-axis at `0`; `Adjusted Range` zooms tightly (`±10%` padding) around visible min/max values to highlight subtle trends. |
@@ -120,21 +122,41 @@ Each child view includes three collapsible sections: **Graph Settings**, **Previ
 | **Columns** | `1` to `10` | `1` | Multi-column responsive grid layout when displaying multiple metrics side by side. |
 | **Graph Height** | CSS length (`px`, `%`, `vh`, `rem`, `em`) | `320px` | Per-graph canvas height used in Fullscreen and SVG renders. |
 
-#### 2. Metrics Selection, Ordering, Custom Labels & Colors
-- **Drag-and-Drop Ordering**: Drag any metric row by its handle to reorder how charts appear in the grid.
-- **Visibility Toggle**: Enable or disable individual metrics per view without affecting what the parent app records.
-- **Custom Title & Color Picker**: Override any metric's display title and hex line/fill color (`#RRGGBB`) specifically for that view.
+#### 2. Visible Graphs, Display Order & Interactive Features
+- **Direct Preview & List Drag-and-Drop**: Drag rows in the settings list—or drag the `⠿` handle in the upper-left corner of any rendered chart card directly inside **Preview**—to reorder graphs.
+- **Visibility, Custom Titles, Colors & Reset**: Toggle individual metrics per view, customize display titles and `#RRGGBB` colors, or click **Reset to Default**.
+- **Instant Auto-Save, Live Auto-Refresh & Smart Rendering**: Changes save automatically in the background; open Preview, Fullscreen, and SVG views poll new 1-minute readings live (pausing when the tab is hidden); ranges >1,000 points use peak-preserving **LTTB downsampling**; and `Graph Height` supports **Up / Down** arrow key accelerating steps.
 
-#### 3. Event Annotations Customization
-- **Master Toggle**: Enable or disable vertical event annotation lines for the view.
-- **Per-Event Controls**: Individually toggle visibility, rename the badge label, or customize the hex color for Reboots, Firmware Updates, Cloud/Local Backups, Ethernet/Wi-Fi changes, Zigbee/Z-Wave/Matter radio events, and each Hubitat Location Mode.
+#### 3. Categorized Event Annotations
+- **Alphabetical Event Groups**: Event markers are grouped into **Backups**, **Hub Modes**, **Network**, **Radios**, and **System**, with paired switches, custom labels, custom `#RRGGBB` marker colors, and a one-click **Reset to Default** button.
 
-#### 4. Dashboard & External Embed URLs
-Every child view generates four ready-to-copy local hub URLs (protected by that child view's own OAuth token):
-- **Compact SVG URL** *(Recommended for Dashboards)*: `/apps/api/<childId>/svg?id=<childId>&access_token=<token>` — Short static URL that dynamically reflects any future setting changes saved in the child app.
-- **SVG URL (Full Parameters)**: Embeds all query parameters directly in the URL for stateless/override rendering.
-- **Fullscreen Compact URL** *(Recommended for Kiosks / Iframes / Bookmarks)*: `/apps/api/<childId>/fullscreen?id=<childId>&access_token=<token>` — Interactive Chart.js page tied to the child app's saved configuration.
-- **Fullscreen URL (Full Parameters)**: Full query-string interactive Chart.js URL.
+#### 4. Dashboard Embedding: Shortlinks vs. URL Parameters
+Every Graph View provides ready-to-copy **Fullscreen** (interactive Chart.js) and **SVG** (`2x` HiDPI responsive `<svg>`) URLs in two modes:
+
+1. **Compact Shortlink URLs (`?id=<childId>&access_token=<token>`) — *Recommended***
+   - `/apps/api/<childId>/svg?id=<childId>&access_token=<token>`
+   - `/apps/api/<childId>/fullscreen?id=<childId>&access_token=<token>`
+   - Dynamically loads the Graph View's saved settings. Updating settings inside the Graph View updates all linked dashboards automatically without changing the URL.
+2. **Parameterized URLs (`/svg?metrics=...` or `/fullscreen?metrics=...` without `id=`)**
+   - Overrides settings directly in the query string so one Graph View can power multiple differently styled dashboard tiles:
+
+| URL Parameter | Accepted Values | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `access_token` | OAuth token *(required)* | — | Child Graph View OAuth token. |
+| `id` | Child App ID *(optional)* | — | Uses saved Graph View settings (Shortlink mode). Omit `id` to apply query overrides below. |
+| `metrics` | Comma-separated keys | Saved metrics | Metric keys in display order (e.g., `freeOs,cpuAvg,freeJava,dbSize`). |
+| `preset` | `day`, `week`, `month`, `year`, `custom` | `month` | Time window preset to load. |
+| `fromDate` / `toDate` | `YYYY-MM-DD` | — | Start and end dates when `preset=custom`. |
+| `granularity` | `1`, `5`, `15`, `60` | `60` | Aggregation interval in minutes (`1` = Raw 1m, `60` = 1-Hour Average). |
+| `yScale` | `adjusted`, `full` | `adjusted` | `adjusted` zooms `±10%` around min/max; `full` anchors at `0`. |
+| `showTitles` / `showStats` | `true`, `false` | `true` | Show or hide chart titles and Min/Avg/Max summary badges. |
+| `theme` | `auto`, `light`, `dark` | `auto` | Color theme (`auto` follows browser/OS dark mode). |
+| `cols` | `1` to `10` | `1` | Number of side-by-side graph columns per row. |
+| `height` | URL-encoded CSS height | `320px` | Per-graph height (e.g., `320px`, `50%25`, `45vh`). |
+| `zoom` / `syncScrub` | `true`, `false` | `false` / `true` | Mouse-wheel/pinch zoom & pan, and synchronized crosshairs/tooltips (Fullscreen). |
+| `colors` / `labels` | URL-encoded JSON object | `{}` | Per-metric `#RRGGBB` colors and custom titles. |
+| `annotation` | `true`, `false` | `true` | Master toggle for system/radio/mode event markers. |
+| `annVis` / `annColors` / `annLabels` | URL-encoded JSON object | `{}` | Per-event visibility booleans, `#RRGGBB` colors, and custom marker labels. |
 
 ---
 

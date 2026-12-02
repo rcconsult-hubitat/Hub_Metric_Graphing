@@ -1,12 +1,12 @@
 {
   "packageName": "Hub Metric Graphing",
   "author": "Rasmus Christiansen",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "minimumHEVersion": "2.3.9",
-  "dateReleased": "2026-11-30",
+  "dateReleased": "2026-12-02",
   "licenseFile": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/LICENSE",
   "documentationLink": "https://github.com/rcconsult-hubitat/Hub_Metric_Graphing#readme",
-  "releaseNotes": "v1.1.0: Native Hubitat UI2 searchable metric picker, installOnOpen support, updated child view defaults (Latest Month, 1-Hour Average, Adjusted Y-Axis), and automatic credential redaction in logs.",
+  "releaseNotes": "v1.1.1: Organized event markers into clear categories (Backups, Hub Modes, Network, Radios, System) with one-click reset, added accordion memory and live event-backfill progress, and dramatically sped up multi-month graph loading with browser caching.",
   "apps": [
     {
       "id": "f5c6a7b8-1d2e-4354-8e6f-7a8b9c0d1e05",

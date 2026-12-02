@@ -7,7 +7,10 @@ import java.util.zip.GZIPOutputStream
 
 @Field static ConcurrentHashMap<String, Map> MEMORY_CACHE = new ConcurrentHashMap<String, Map>()
 @Field static ConcurrentHashMap<String, List<String>> WRITE_BUFFER = new ConcurrentHashMap<String, List<String>>()
+@Field static ConcurrentHashMap<String, Map> BACKFILL_STATUS = new ConcurrentHashMap<String, Map>()
+@Field static final String STATIC_BUNDLE_VERSION = "v56"
 @Field static final Pattern METRIC_FILE_PATTERN = ~/^rc_hub_metrics_(\d{4}-\d{2}-\d{2})\.json(?:\.gz)?$/
+@Field static final Pattern ISO_DATE_ONLY_PATTERN = ~/^\d{4}-\d{2}-\d{2}$/
 @Field static final Pattern SAFE_FILE_NAME_PATTERN = ~/^[a-zA-Z0-9_\-\.]+\.(json|csv)(?:\.gz)?$/
 @Field static final Pattern PING_AVG_PATTERN = ~/(?:avg|round-trip min\/avg\/max[^\/]*)\/\s*([\d.]+)/
 @Field static final Pattern PING_MS_PATTERN = ~/time=([\d.]+)\s*ms/
@@ -49,7 +52,10 @@ mappings {
     path("/api/clear") { action: [POST: "handleApiClear"] }
     path("/api/uploadMetricFile") { action: [POST: "handleApiUploadMetricFile"] }
     path("/api/importHistoricalEvents") { action: [POST: "handleApiImportHistoricalEvents"] }
+    path("/api/importHistoricalEventsStatus") { action: [GET: "handleApiImportHistoricalEventsStatus"] }
     path("/api/file") { action: [GET: "handleApiGetMetricFile"] }
+    path("/api/filesBatch") { action: [GET: "handleApiGetMetricFilesBatch"] }
+    path("/api/asset") { action: [GET: "handleApiStaticAsset"] }
     path("/api/live") { action: [GET: "handleApiGetLiveMetrics"] }
     path("/api/views/list") { action: [GET: "handleApiListViews"] }
     path("/api/views/save") { action: [POST: "handleApiSaveView"] }
@@ -105,6 +111,7 @@ void appButtonHandler(String btn) {
                 } catch (Exception ignored) {}
             }
             MEMORY_CACHE.remove("childViewsSummary")
+            getChildViewsSummaryMap(true)
             debugLog("OAuth token revoked and regenerated for parent and all child sub-apps.")
         } catch (Exception e) {
             log.error("[Hub Metric Graphing] Failed to regenerate token: ${e.message}")
@@ -145,7 +152,7 @@ Map<String, String> buildActiveMetricOptions() {
 }
 
 String getCachedStaticString(String cacheKey, Closure<String> generator) {
-    String versionedKey = "${cacheKey}_v50"
+    String versionedKey = "${cacheKey}_${STATIC_BUNDLE_VERSION}"
     Map cached = MEMORY_CACHE.get(versionedKey)
     if (cached?.data instanceof String) {
         return (String) cached.data
@@ -154,6 +161,63 @@ String getCachedStaticString(String cacheKey, Closure<String> generator) {
     String compacted = raw.readLines().collect { it.trim() }.findAll { it }.join("\n")
     MEMORY_CACHE.put(versionedKey, [time: now(), data: compacted])
     return compacted
+}
+
+Integer getDataRevision() {
+    try {
+        int rev = (state?.dataRevision ?: 1) as Integer
+        return Math.max(rev, 1)
+    } catch (Exception ignored) {
+        return 1
+    }
+}
+
+void evictHistoricalDayCache(String dateStr = null) {
+    if (dateStr) {
+        MEMORY_CACHE.remove("histDayText_${dateStr}")
+        return
+    }
+    List<String> keys = new ArrayList<String>(MEMORY_CACHE.keySet())
+    keys.each { String k ->
+        if (k != null && k.startsWith("histDayText_")) {
+            MEMORY_CACHE.remove(k)
+        }
+    }
+}
+
+Integer bumpDataRevision() {
+    int nextRev = getDataRevision() + 1
+    state.dataRevision = nextRev
+    evictHistoricalDayCache(null)
+    return nextRev
+}
+
+void cacheHistoricalDayText(String dateStr, String content) {
+    if (!dateStr || !content) return
+    long nowTime = now()
+    MEMORY_CACHE.put("histDayText_${dateStr}", [time: nowTime, data: content])
+    List<Map.Entry<String, Map>> histEntries = []
+    MEMORY_CACHE.entrySet().each { entry ->
+        if (entry.key != null && entry.key.startsWith("histDayText_")) {
+            histEntries << entry
+        }
+    }
+    if (histEntries.size() > 45) {
+        histEntries.sort { a, b -> ((a.value?.time ?: 0L) as Long) <=> ((b.value?.time ?: 0L) as Long) }
+        int toRemove = histEntries.size() - 45
+        for (int i = 0; i < toRemove; i++) {
+            MEMORY_CACHE.remove(histEntries[i].key)
+        }
+    }
+}
+
+String getCriticalAntiFoucCss() {
+    return """:root,[data-theme="light"],[data-hubitat-theme="light"]{--bg-primary:var(--surface-card,#ffffff);--text-primary:var(--text-color,#212529);--text-secondary:var(--text-color-secondary,#6c757d);--border-color:var(--surface-border,#dee2e6)}[data-theme="dark"],[data-hubitat-theme="dark"]{--bg-primary:var(--surface-card,#1e1e24);--text-primary:var(--text-color,#dedede);--text-secondary:var(--text-color-secondary,#9ca3af);--border-color:var(--surface-border,#383842)}.mdl-card{min-height:unset!important;height:auto!important;background:transparent!important;border:none!important;box-shadow:none!important;padding:0!important;margin:0!important;width:100%!important;max-width:100%!important;overflow:visible!important}.mdl-card__supporting-text,.mdl-grid:not(.rc-config-section-card){padding:0!important;margin:0!important;width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow:visible!important}.page-content,.content,.mdl-layout__content{padding-top:0!important;margin-top:0!important}.mdl-cell,[class*="mdl-cell--"]{padding-left:0!important;padding-right:0!important;margin:0!important;width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow:visible!important}.native-config-hidden{display:none!important;visibility:hidden!important;height:0!important;margin:0!important;padding:0!important}"""
+}
+
+Boolean hasCachedChildViewsSummary() {
+    Map cached = MEMORY_CACHE.get("childViewsSummary")
+    return (cached?.data instanceof Map) || (state.childViewsSummary instanceof Map)
 }
 
 Map getChildViewsSummaryMap(Boolean forceRefresh = false) {
@@ -264,17 +328,23 @@ Map getSubAppBootstrapData(Long childId = null, Map cfg = null) {
     }
     List<String> fileList = getActualHubFiles()
     return [
-        parentId          : app.id.toString(),
-        metricOptions     : buildActiveMetricOptions(),
-        fileList          : fileList,
-        availableDates    : getStoredDates(false, fileList),
-        liveMetrics       : fetchCurrentMetricValues(),
-        pendingLines      : getBufferedLinesForToday(),
-        collectionDisabled: isAppDisabled(),
-        headLinks         : getSharedUi2HeadLinks(),
-        cssBlock          : getCombinedParentCssBlock(),
-        jsPrelude         : getSharedJsPrelude(),
-        dataAndLiveJs     : getSharedDataAndLiveJs()
+        parentId               : app.id.toString(),
+        dataRevision           : getDataRevision(),
+        staticVersion          : STATIC_BUNDLE_VERSION,
+        hubTimeZone            : ((location.timeZone ?: TimeZone.getDefault()).ID ?: "UTC").toString().replace("'", ""),
+        metricOptions          : buildActiveMetricOptions(),
+        fileList               : fileList,
+        availableDates         : getStoredDates(false, fileList),
+        liveMetrics            : fetchCurrentMetricValues(),
+        pendingLines           : getBufferedLinesForToday(),
+        collectionDisabled     : isAppDisabled(),
+        rememberChildAccordions: isRememberChildAccordionsEnabled(),
+        headLinks              : getSharedUi2HeadLinks(),
+        criticalCss            : getCriticalAntiFoucCss(),
+        cssBlock               : getCombinedParentCssBlock(),
+        jsPrelude              : getSharedJsPrelude(),
+        dataAndLiveJs          : getSharedDataAndLiveJs(),
+        modeCacheSuffix        : getModeAnnotationCatalogEntries().keySet().join("_")
     ]
 }
 
@@ -325,7 +395,8 @@ Map mainPage(Map params = null) {
     }
 
     Map<String, String> metricOptions = buildActiveMetricOptions()
-    Map savedViews = reconcileChildViewsSummary() ?: [:]
+    Boolean viewsPreloaded = hasCachedChildViewsSummary()
+    Map savedViews = viewsPreloaded ? (getChildViewsSummaryMap(false) ?: [:]) : [:]
 
     dynamicPage(name: "mainPage", title: "", install: true, uninstall: true) {
         if (!oauthActive) {
@@ -351,29 +422,39 @@ Map mainPage(Map params = null) {
         }
 
         section {
-            paragraph renderAppHeaderOverview() + renderTopCollectionProxyCard(metricOptions, availableDates, liveMetrics, fileList, savedViews)
+            paragraph renderAppHeaderOverview() + renderTopCollectionProxyCard(metricOptions, availableDates, liveMetrics, fileList, savedViews, viewsPreloaded)
 
             href name: "toConfigPage",
                  title: "Metric Collection",
                  page: "configPage",
                  description: ""
 
-            paragraph renderBottomAccordionsHtml(metricOptions, availableDates, liveMetrics, fileList, savedViews)
+            paragraph renderBottomAccordionsHtml(metricOptions, availableDates, liveMetrics, fileList, savedViews, viewsPreloaded)
         }
     }
 }
 
-String renderAppHeaderOverview() {
-    return getCachedStaticString("appHeaderOverviewHtml") {
-        """${getSharedUi2HeadLinks()}<style class="rc-theme-style">${getCombinedParentCssBlock()}</style><div class="reliability-center w-full"><div class="rc-hub-topbar flex justify-content-end align-items-center mb-3"><div class="rc-hub-topbar-actions flex flex-wrap gap-2"><span class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0 rc-help-trigger rc-topbar-help-trigger" tabindex="0" aria-label="Overview &amp; Quick Guide" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-circle-question" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span><span class="rc-help-popup rc-topbar-help-popup surface-card border-1 surface-border border-round-lg p-3"><span class="block font-semibold text-base text-900 mb-2">Overview &amp; Quick Guide</span><span class="block text-sm text-600 line-height-3 mb-2">Monitor, record, and visualize your Hubitat hub's performance, memory, database, temperature, and network health directly on your hub.</span><ol class="mt-2 pt-2 pl-4 mb-0 text-sm text-900 line-height-3 border-top-1 surface-border"><li class="mb-1"><strong>Configure Metric Collection:</strong> Click the <strong>Metrics tracked</strong> card below (or the gear icon) to select which hub metrics to log, view your polling interval, and configure retention.</li><li class="mb-1"><strong>Create &amp; Manage Graph Views:</strong> In <strong>Graph View Management</strong>, enter a name and click <strong>Save</strong> or <strong>Save and Open View</strong>. Click <strong>Open</strong> on any Graph View to customize graphs and copy Fullscreen or SVG URLs.</li><li class="mb-1"><strong>Monitor Live Values:</strong> Expand <strong>Live Values</strong> to inspect real-time metric readings polled directly from the hub.</li><li><strong>Manage &amp; Export Data:</strong> Expand <strong>File Management</strong> to export historical data to JSON/CSV, import backups, or reset storage.</li></ol></span></span><a href="/hub/fileManager" target="_blank" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0" title="Open Hubitat File Manager" aria-label="Open Hubitat File Manager" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-folder-open" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></a><button type="button" id="topGearConfigBtn" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0" title="Metric Collection Settings" aria-label="Metric Collection Settings" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-gear" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></button></div></div></div>"""
+String getAppTopbarHtml() {
+    return getCachedStaticString("appTopbarHtml") {
+        """<div class="reliability-center w-full"><div class="rc-hub-topbar flex justify-content-end align-items-center mb-3"><div class="rc-hub-topbar-actions flex flex-wrap gap-2"><span class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0 rc-help-trigger rc-topbar-help-trigger" tabindex="0" aria-label="Overview &amp; Quick Guide" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-circle-question" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span><span class="rc-help-popup rc-topbar-help-popup surface-card border-1 surface-border border-round-lg p-3"><span class="block font-semibold text-base text-900 mb-2">Overview &amp; Quick Guide</span><span class="block text-sm text-600 line-height-3 mb-2">Monitor, record, and visualize your Hubitat hub's performance, memory, database, temperature, and network health directly on your hub.</span><ol class="mt-2 pt-2 pl-4 mb-0 text-sm text-900 line-height-3 border-top-1 surface-border"><li class="mb-1"><strong>Configure Metric Collection:</strong> Click the <strong>Metrics tracked</strong> card below (or the gear icon) to select which hub metrics to log, view your polling interval, and configure retention.</li><li class="mb-1"><strong>Create &amp; Manage Graph Views:</strong> In <strong>Graph View Management</strong>, enter a name and click <strong>Save</strong> or <strong>Save and Open View</strong>. Click any Graph View to customize graphs and copy Fullscreen or SVG URLs.</li><li class="mb-1"><strong>Monitor Live Values:</strong> Expand <strong>Live Values</strong> to inspect real-time metric readings polled directly from the hub.</li><li><strong>Manage &amp; Export Data:</strong> Expand <strong>File Management</strong> to export historical data to JSON/CSV, import backups, or reset storage.</li></ol></span></span><a href="/hub/fileManager" target="_blank" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0" title="Open Hubitat File Manager" aria-label="Open Hubitat File Manager" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-folder-open" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></a><button type="button" id="topGearConfigBtn" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0" title="Metric Collection Settings" aria-label="Metric Collection Settings" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-gear" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></button></div></div></div>"""
     }
 }
 
-String renderTopCollectionProxyCard(Map<String, String> metricOptions = [:], List<String> availableDates = [], Map liveMetrics = [:], List<String> fileList = [], Map savedViews = null) {
+String renderAppHeaderOverview() {
+    String rawTok = (state.accessToken ?: "").toString()
+    if (rawTok) {
+        String tokenEnc = URLEncoder.encode(rawTok, "UTF-8")
+        String cssHref = "/apps/api/${app.id}/api/asset?k=parent_css&v=${STATIC_BUNDLE_VERSION}&access_token=${tokenEnc}"
+        return """${getSharedUi2HeadLinks()}<style class="rc-critical-style">${getCriticalAntiFoucCss()}</style><link rel="stylesheet" href="${cssHref}">${getAppTopbarHtml()}"""
+    }
+    return """${getSharedUi2HeadLinks()}<style class="rc-theme-style">${getCombinedParentCssBlock()}</style>${getAppTopbarHtml()}"""
+}
+
+String renderTopCollectionProxyCard(Map<String, String> metricOptions = [:], List<String> availableDates = [], Map liveMetrics = [:], List<String> fileList = [], Map savedViews = null, Boolean viewsLoaded = true) {
     Boolean paused = (settings?.enableCollection == false || isAppDisabled())
     Integer metricCount = metricOptions ? metricOptions.size() : 0
-    Map viewsMap = (savedViews != null) ? savedViews : (getChildViewsSummaryMap(false) ?: [:])
-    Integer subAppCount = viewsMap.size()
+    Map viewsMap = (savedViews != null) ? savedViews : (hasCachedChildViewsSummary() ? (getChildViewsSummaryMap(false) ?: [:]) : [:])
+    String subAppCountStr = (viewsLoaded == false) ? "--" : viewsMap.size().toString()
     Integer daysCount = availableDates ? availableDates.size() : 0
     Integer filesCount = fileList ? (fileList.count { isMetricFilename(it) } as Integer) : 0
     String pollStr = "1 Minute"
@@ -384,11 +465,16 @@ String renderTopCollectionProxyCard(Map<String, String> metricOptions = [:], Lis
     String collIconGlyph = paused ? "fa-circle-pause" : "fa-gauge-high"
     String collTitle = paused ? "Collection paused" : "Metrics tracked"
 
-    return """<div class="reliability-center w-full"><div class="grid mb-1"><div class="col-12 md:col-4"><section id="dataCollectionProxyCard" class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3 cursor-pointer" title="Click to open Metric Collection settings"><span class="${collIconCircle}" aria-hidden="true"><i class="fa-regular ${collIconGlyph} text-xl"></i></span><div class="flex-1 min-w-0"><div class="text-2xl font-semibold">${metricCount}</div><div class="font-medium">${collTitle}</div><div class="text-sm text-600 mt-1">Polling every ${pollStr} &middot; Click to configure</div></div><span class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-sliders-up"></span><span class="p-button-label">Configure</span></span></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning" aria-hidden="true"><i class="fa-regular fa-chart-line text-xl"></i></span><div><div id="kpiSubAppCount" class="text-2xl font-semibold">${subAppCount}</div><div class="font-medium">Graph Views</div><div class="text-sm text-600 mt-1">Configured views &amp; dashboard URLs</div></div></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info" aria-hidden="true"><i class="fa-regular fa-calendar-days text-xl"></i></span><div><div class="text-2xl font-semibold">${daysCount}</div><div class="font-medium">Days recorded</div><div class="text-sm text-600 mt-1">${filesCount} metric log file${filesCount == 1 ? '' : 's'} stored on hub</div></div></section></div></div><div class="flex flex-wrap align-items-center gap-2 text-sm text-600 mb-3" role="status"><span>${metricCount} metrics enabled (read-only)</span><span aria-hidden="true">&middot;</span><span>Last read <span id="headerLastReadVal">${lastReadStr}</span></span><span aria-hidden="true">&middot;</span><span>Poll interval ${pollStr}</span><span aria-hidden="true">&middot;</span><span>Retention ${retStr} days; daily auto-compression enabled</span><span aria-hidden="true">&middot;</span><span>Average weekly storage consumption <span id="headerWeeklyStorageVal">${weeklyStorageStr}</span></span></div></div>"""
+    return """<div class="reliability-center w-full"><div class="grid mb-1"><div class="col-12 md:col-4"><section id="dataCollectionProxyCard" class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3 cursor-pointer" title="Click to open Metric Collection settings"><span class="${collIconCircle}" aria-hidden="true"><i class="fa-regular ${collIconGlyph} text-xl"></i></span><div class="flex-1 min-w-0"><div class="text-2xl font-semibold">${metricCount}</div><div class="font-medium">${collTitle}</div><div class="text-sm text-600 mt-1">Polling every ${pollStr} &middot; Click to configure</div></div><span class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-sliders-up"></span><span class="p-button-label">Configure</span></span></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning" aria-hidden="true"><i class="fa-regular fa-chart-line text-xl"></i></span><div><div id="kpiSubAppCount" class="text-2xl font-semibold">${subAppCountStr}</div><div class="font-medium">Graph Views</div><div class="text-sm text-600 mt-1">Configured views &amp; dashboard URLs</div></div></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info" aria-hidden="true"><i class="fa-regular fa-calendar-days text-xl"></i></span><div><div class="text-2xl font-semibold">${daysCount}</div><div class="font-medium">Days recorded</div><div class="text-sm text-600 mt-1">${filesCount} metric log file${filesCount == 1 ? '' : 's'} stored on hub</div></div></section></div></div><div class="flex flex-wrap align-items-center gap-2 text-sm text-600 mb-3" role="status"><span>${metricCount} metrics enabled (read-only)</span><span aria-hidden="true">&middot;</span><span>Last read <span id="headerLastReadVal">${lastReadStr}</span></span><span aria-hidden="true">&middot;</span><span>Poll interval ${pollStr}</span><span aria-hidden="true">&middot;</span><span>Retention ${retStr} days; daily auto-compression enabled</span><span aria-hidden="true">&middot;</span><span>Average weekly storage consumption <span id="headerWeeklyStorageVal">${weeklyStorageStr}</span></span></div></div>"""
 }
 
 Map configPage(Map params = null) {
     debugLog("configPage opened.")
+    if (!state.accessToken) {
+        try {
+            createAccessToken()
+        } catch (Exception ignored) {}
+    }
     dynamicPage(name: "configPage", title: "", nextPage: "mainPage", nextText: "Done") {
         section {
             paragraph """<div class="rc-header-card native-config-hidden" style="display:none!important;">${renderConfigPageUi2Styles()}</div>"""
@@ -431,6 +517,13 @@ Map configPage(Map params = null) {
             }
         }
 
+        section("Graph Views") {
+            input "rememberChildAccordions", "bool",
+                title: "Remember expanded/collapsed accordions when opening a Graph View (when disabled, all accordions start minimized except Preview)",
+                defaultValue: true,
+                width: 12
+        }
+
         section("Security & OAuth Token") {
             paragraph """
                 <div class="flex align-items-center justify-content-between gap-3 flex-wrap">
@@ -454,17 +547,9 @@ Map configPage(Map params = null) {
     }
 }
 
-String renderConfigPageUi2Styles() {
-    String appIdStr = app?.id ? app.id.toString() : "0"
-    List<Map> metricPickerItems = METRIC_COLLECTION_CATALOG.collect { Map m ->
-        String sName = m.setting as String
-        Boolean isSel = (settings == null || settings[sName] != false)
-        [setting: sName, title: (m.title as String), icon: (m.icon as String), selected: isSel]
-    }
-    String metricPickerJson = groovy.json.JsonOutput.toJson(metricPickerItems).replace("</script>", "<\\/script>")
-    String cachedBody = getCachedStaticString("configPageUi2Styles") {
-        """<style class="rc-theme-style">
-        ${getSharedCssBlock()}
+String getConfigPageCssBlock() {
+    return getCachedStaticString("configPageCssBlock") {
+        """${getSharedCssBlock()}
         ${getParentAppCssBlock()}
         .mdl-cell:empty, .mdl-card:empty { display: none !important; margin: 0 !important; padding: 0 !important; height: 0 !important; border: none !important; }
         .rc-header-section-wrapper, .mdl-card:has(.rc-config-section-card), .mdl-card:has(.rc-header-card), .form-horizontal { background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; min-height: unset !important; height: auto !important; width: 100% !important; max-width: 100% !important; display: block !important; box-sizing: border-box !important; overflow: visible !important; }
@@ -483,27 +568,27 @@ String renderConfigPageUi2Styles() {
         .rc-config-section-card input[type="number"]::-webkit-outer-spin-button, .rc-config-section-card input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none !important; margin: 0 !important; display: none !important; }
         .rc-config-section-card input[type="number"] { -moz-appearance: textfield !important; appearance: textfield !important; }
         #rcModernMetricSelector { width: 100%; box-sizing: border-box; }
-        .rc-sensor-picker-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.65rem 0.9rem; margin-bottom: 0.85rem; border-radius: 0.75rem; border: 1px solid var(--border-color); background: var(--surface-ground, rgba(128, 128, 128, 0.06)); }
-        .rc-sensor-picker-summary { display: flex; align-items: center; gap: 0.55rem; font-size: 0.9rem; color: var(--text-primary); }
+        .rc-sensor-picker-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0.75rem; margin-bottom: 0.75rem; border-radius: 0.65rem; border: 1px solid var(--border-color); background: var(--surface-ground, rgba(128, 128, 128, 0.06)); }
+        .rc-sensor-picker-summary { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; color: var(--text-primary); }
+        .rc-sensor-picker-summary i { font-size: 0.95rem; }
         .rc-sensor-picker-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
-        .rc-sensor-search-wrap { position: relative; display: inline-flex; align-items: center; min-width: 220px; flex: 1 1 220px; }
-        .rc-sensor-search-wrap > i.rc-search-icon { position: absolute; left: 0.85rem; color: var(--text-secondary); font-size: 0.85rem; pointer-events: none; z-index: 2; }
-        #rcModernMetricSelector input.p-inputtext.rc-sensor-search-input, .rc-sensor-search-input { padding-left: 2.35rem !important; padding-right: 2rem !important; padding-top: 0.45rem !important; padding-bottom: 0.45rem !important; font-size: 0.9rem !important; height: 2.25rem !important; width: 100% !important; box-sizing: border-box !important; }
-        .rc-sensor-search-clear { position: absolute; right: 0.55rem; background: transparent !important; border: none !important; color: var(--text-secondary); cursor: pointer; padding: 0.2rem; display: none; align-items: center; justify-content: center; line-height: 1; font-size: 0.85rem; z-index: 3; }
-        .rc-sensor-search-clear:hover { color: var(--text-primary); }
-        .rc-sensor-mini-btn { font-size: 0.8rem !important; padding: 0.32rem 0.75rem !important; height: auto !important; min-height: 1.95rem !important; }
-        .rc-sensor-dev-grid { display: flex; flex-direction: column; gap: 0.45rem; width: 100%; }
-        .rc-sensor-dev-tile { display: flex; align-items: center; gap: 0.75rem; padding: 0.55rem 0.85rem; border: 1px solid var(--border-color); border-radius: 0.6rem; background: var(--bg-primary); cursor: pointer; user-select: none; width: 100%; box-sizing: border-box; min-width: 0; transition: background-color 0.12s ease, border-color 0.12s ease; }
-        .rc-sensor-dev-tile:hover { border-color: rgba(13, 110, 253, 0.45); }
-        .rc-sensor-dev-tile.is-selected { border-color: rgba(13, 110, 253, 0.5); background: rgba(13, 110, 253, 0.055); }
-        [data-theme="dark"] .rc-sensor-dev-tile.is-selected, [data-hubitat-theme="dark"] .rc-sensor-dev-tile.is-selected { border-color: rgba(96, 165, 250, 0.5); background: rgba(59, 130, 246, 0.13); }
-        .rc-sensor-dev-name { font-size: 0.9rem; font-weight: 500; color: var(--text-primary); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }
-        .rc-sensor-dev-tile.is-selected .rc-sensor-dev-name { font-weight: 600; }
-        .rc-sensor-no-match { padding: 0.85rem; text-align: center; font-size: 0.85rem; color: var(--text-secondary); border: 1px dashed var(--border-color); border-radius: 0.6rem; }
-        </style>"""
+        .rc-sensor-mini-btn { font-size: 0.85rem !important; padding: 0 0.85rem !important; height: 2.2rem !important; min-height: 2.2rem !important; }
+        .rc-sensor-dev-grid { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; }
+        .rc-sensor-dev-tile { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 0.5rem; padding: 0.45rem 0.75rem; min-height: 2.9rem; margin-bottom: 0; border: 1px solid var(--border-color); border-radius: 0.5rem; background-color: var(--bg-primary); cursor: pointer; user-select: none; width: 100%; box-sizing: border-box; min-width: 0; box-shadow: none !important; transition: background-color 0.15s ease, border-color 0.15s ease; }
+        .rc-sensor-dev-tile:hover { background-color: var(--surface-hover, rgba(0, 0, 0, 0.03)); }
+        [data-theme="dark"] .rc-sensor-dev-tile:hover, [data-hubitat-theme="dark"] .rc-sensor-dev-tile:hover { background-color: var(--surface-hover, rgba(255, 255, 255, 0.04)); }
+        .rc-picker-item-left { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 auto; min-width: 0; }
+        .rc-sensor-dev-name { font-size: 0.86rem; font-weight: 400; color: var(--text-primary); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }"""
     }
-    String cachedScript = getCachedStaticString("configPageUi2Script") {
-        """
+}
+
+String getConfigPageBundleJs() {
+    return getCachedStaticString("configPageBundleJs") {
+        """${getSharedJsPrelude()}
+window._rcMountMetricConfig_${STATIC_BUNDLE_VERSION} = function(boot) {
+var appId = String((boot && boot.appId) || '0');
+var metricCatalog = (boot && Array.isArray(boot.metricCatalog)) ? boot.metricCatalog : [];
+if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;
 var isMutating = false;
 function findNativeMetricCheckbox(settingName) {
 return document.querySelector('input[type="checkbox"][name="settings[' + settingName + ']"]') || document.querySelector('input[type="checkbox"][name="' + settingName + '"]') || document.getElementById('settings[' + settingName + ']');
@@ -526,6 +611,42 @@ if (!cb) return;
 cb.checked = Boolean(item.selected);
 try { cb.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
 }
+function syncConfigTheme() {
+try {
+var checkEl = function(el) {
+if (!el) return null;
+var ht = el.getAttribute('data-hubitat-theme');
+if (ht === 'dark' || ht === 'light') return ht;
+var cls = (el.className && typeof el.className === 'string') ? el.className.toLowerCase() : '';
+if (cls.indexOf('dark') !== -1 || el.getAttribute('data-bs-theme') === 'dark') return 'dark';
+return null;
+};
+var resolved = checkEl(document.documentElement) || checkEl(document.body);
+if (!resolved) {
+try {
+if (window.parent && window.parent !== window && window.parent.document) {
+resolved = checkEl(window.parent.document.documentElement) || checkEl(window.parent.document.body);
+}
+} catch (eP) {}
+}
+if (!resolved) {
+var darkLinks = document.querySelectorAll('link[rel="stylesheet"][href*="dark"], style[id*="dark"]');
+if (darkLinks && darkLinks.length > 0) resolved = 'dark';
+}
+if (!resolved && window.localStorage) {
+var lsKeys = ['darkMode', 'theme', 'he_theme', 'hubitat_theme', 'uiMode', 'colorScheme'];
+for (var k = 0; k < lsKeys.length; k++) {
+var v = String(localStorage.getItem(lsKeys[k]) || '').toLowerCase();
+if (v === 'true' || v === 'dark' || v.indexOf('dark') !== -1) { resolved = 'dark'; break; }
+if (v === 'false' || v === 'light') { resolved = 'light'; break; }
+}
+}
+resolved = resolved || 'light';
+if (document.documentElement.getAttribute('data-theme') !== resolved) {
+document.documentElement.setAttribute('data-theme', resolved);
+}
+} catch (eTh) {}
+}
 function renderModernMetricPicker() {
 var host = document.getElementById('rcModernMetricSelector');
 if (!host || host.getAttribute('data-rendered') === 'true' || !Array.isArray(metricCatalog)) return;
@@ -538,51 +659,51 @@ host.innerHTML =
 '<div class="rc-sensor-picker-toolbar">' +
 '<div id="rcMetricSummary" class="rc-sensor-picker-summary"></div>' +
 '<div class="rc-sensor-picker-toolbar-actions">' +
-'<div class="rc-sensor-search-wrap"><i class="fa-regular fa-magnifying-glass rc-search-icon" aria-hidden="true"></i><input id="rcMetricSearch" type="text" class="p-inputtext p-component border-round-3xl rc-sensor-search-input" placeholder="Search metrics..."><button type="button" id="rcMetricSearchClear" class="rc-sensor-search-clear" title="Clear search" aria-label="Clear search"><i class="fa-regular fa-xmark"></i></button></div>' +
-'<button type="button" id="rcMetricSelectAllBtn" class="p-button p-component reliability-action-button p-button-rounded rc-sensor-mini-btn"><span class="p-button-label">Select All</span></button>' +
-'<button type="button" id="rcMetricClearBtn" class="p-button p-component reliability-action-button p-button-rounded rc-sensor-mini-btn"><span class="p-button-label">Clear</span></button>' +
+'<button type="button" id="rcMetricSelectAllBtn" class="p-button p-component reliability-action-button p-button-rounded rc-sensor-mini-btn white-space-nowrap"><span class="p-button-label">Select All</span></button>' +
+'<button type="button" id="rcMetricClearBtn" class="p-button p-component reliability-action-button p-button-rounded rc-sensor-mini-btn white-space-nowrap"><span class="p-button-label">Clear</span></button>' +
 '</div></div>' +
-'<div id="rcMetricTileGrid" class="rc-sensor-dev-grid"></div>' +
-'<div id="rcMetricNoMatch" class="rc-sensor-no-match" style="display:none;">No metrics match your search.</div>';
-var grid = document.getElementById('rcMetricTileGrid'), summaryEl = document.getElementById('rcMetricSummary'), searchIn = document.getElementById('rcMetricSearch'), clearSearchBtn = document.getElementById('rcMetricSearchClear'), selectAllBtn = document.getElementById('rcMetricSelectAllBtn'), clearBtn = document.getElementById('rcMetricClearBtn'), noMatchEl = document.getElementById('rcMetricNoMatch');
+'<div id="rcMetricTileGrid" class="rc-sensor-dev-grid"></div>';
+var grid = document.getElementById('rcMetricTileGrid'), summaryEl = document.getElementById('rcMetricSummary'), selectAllBtn = document.getElementById('rcMetricSelectAllBtn'), clearBtn = document.getElementById('rcMetricClearBtn');
 var tileControllers = [];
 function refreshSummary() {
 var selCnt = metricCatalog.filter(function(m) { return m.selected; }).length;
 var totalCnt = metricCatalog.length;
-var visItems = tileControllers.filter(function(tc) { return tc.visible; });
-var visSelCnt = visItems.filter(function(tc) { return tc.item.selected; }).length;
-summaryEl.innerHTML = (selCnt > 0 ? '<i class="fa-regular fa-circle-check text-green-500"></i>' : '<i class="fa-regular fa-circle-info text-500"></i>') + '<span><strong>' + selCnt + ' / ' + totalCnt + '</strong> selected</span>';
+summaryEl.innerHTML = (selCnt > 0 ? '<i class="fa-regular fa-circle-check text-green-500" aria-hidden="true"></i>' : '<i class="fa-regular fa-circle-info text-600" aria-hidden="true"></i>') + '<span><strong>' + selCnt + ' / ' + totalCnt + '</strong> metrics selected</span>';
 if (selectAllBtn) {
-var allVisSelected = visItems.length === 0 || visSelCnt === visItems.length;
-selectAllBtn.disabled = allVisSelected;
-selectAllBtn.classList.toggle('p-disabled', allVisSelected);
+var allSelected = totalCnt === 0 || selCnt === totalCnt;
+selectAllBtn.disabled = allSelected;
+selectAllBtn.classList.toggle('p-disabled', allSelected);
 }
 if (clearBtn) {
-var noneVisSelected = visSelCnt === 0;
-clearBtn.disabled = noneVisSelected;
-clearBtn.classList.toggle('p-disabled', noneVisSelected);
+var noneSelected = selCnt === 0;
+clearBtn.disabled = noneSelected;
+clearBtn.classList.toggle('p-disabled', noneSelected);
 }
 }
 metricCatalog.forEach(function(item) {
+var isSel = Boolean(item.selected);
 var tile = document.createElement('div');
-tile.className = 'rc-sensor-dev-tile' + (item.selected ? ' is-selected' : '');
+tile.className = 'rc-sensor-dev-tile';
+tile.title = item.title;
 tile.innerHTML =
-'<div class="p-inputswitch p-component p-inputswitch-fixed-width' + (item.selected ? ' p-highlight' : '') + '" style="position:relative;">' +
-'<input type="checkbox" class="p-inputswitch-input"' + (item.selected ? ' checked' : '') + ' aria-label="' + escapeHtml(item.title) + '">' +
-'<span class="p-inputswitch-slider"></span>' +
+'<div class="rc-picker-item-left">' +
+'<div class="p-inputswitch p-component p-inputswitch-fixed-width' + (isSel ? ' p-highlight' : '') + '" data-pc-name="inputswitch" data-pc-section="root" data-p-highlight="' + (isSel ? 'true' : 'false') + '" data-p-disabled="false" style="position:relative;">' +
+'<input type="checkbox" role="switch" class="p-inputswitch-input" aria-checked="' + (isSel ? 'true' : 'false') + '" data-pc-section="input"' + (isSel ? ' checked' : '') + ' aria-label="' + escapeHtml(item.title) + '">' +
+'<span class="p-inputswitch-slider" data-pc-section="slider"></span>' +
 '</div>' +
-'<i class="fa-regular ' + escapeHtml(item.icon) + ' text-600 fa-fw"></i>' +
-'<span class="rc-sensor-dev-name">' + escapeHtml(item.title) + '</span>';
+'<i class="fa-regular ' + escapeHtml(item.icon) + ' text-600 fa-fw flex-shrink-0" aria-hidden="true"></i>' +
+'<span class="rc-sensor-dev-name">' + escapeHtml(item.title) + '</span>' +
+'</div>';
 var sw = tile.querySelector('.p-inputswitch'), cb = tile.querySelector('input');
 var tc = {
 item: item,
 el: tile,
-visible: true,
 setSelected: function(val) {
 item.selected = Boolean(val);
 cb.checked = item.selected;
+cb.setAttribute('aria-checked', item.selected ? 'true' : 'false');
 sw.classList.toggle('p-highlight', item.selected);
-tile.classList.toggle('is-selected', item.selected);
+sw.setAttribute('data-p-highlight', item.selected ? 'true' : 'false');
 syncMetricToNative(item);
 }
 };
@@ -600,29 +721,15 @@ refreshSummary();
 tileControllers.push(tc);
 grid.appendChild(tile);
 });
-function applyFilter() {
-var q = String(searchIn.value || '').trim().toLowerCase();
-if (clearSearchBtn) clearSearchBtn.style.display = q ? 'inline-flex' : 'none';
-var shown = 0;
-tileControllers.forEach(function(tc) {
-var match = !q || tc.item.title.toLowerCase().indexOf(q) !== -1;
-tc.visible = match;
-tc.el.style.display = match ? 'flex' : 'none';
-if (match) shown++;
-});
-if (noMatchEl) noMatchEl.style.display = shown === 0 ? 'block' : 'none';
-refreshSummary();
-}
-if (searchIn) searchIn.addEventListener('input', applyFilter);
-if (clearSearchBtn) clearSearchBtn.addEventListener('click', function(e) { e.preventDefault(); searchIn.value = ''; applyFilter(); searchIn.focus(); });
-if (selectAllBtn) selectAllBtn.addEventListener('click', function(e) { e.preventDefault(); tileControllers.forEach(function(tc) { if (tc.visible && !tc.item.selected) tc.setSelected(true); }); refreshSummary(); });
-if (clearBtn) clearBtn.addEventListener('click', function(e) { e.preventDefault(); tileControllers.forEach(function(tc) { if (tc.visible && tc.item.selected) tc.setSelected(false); }); refreshSummary(); });
+if (selectAllBtn) selectAllBtn.addEventListener('click', function(e) { e.preventDefault(); tileControllers.forEach(function(tc) { if (!tc.item.selected) tc.setSelected(true); }); refreshSummary(); });
+if (clearBtn) clearBtn.addEventListener('click', function(e) { e.preventDefault(); tileControllers.forEach(function(tc) { if (tc.item.selected) tc.setSelected(false); }); refreshSummary(); });
 refreshSummary();
 }
 function applyUi2Styling() {
 if (isMutating) return;
 isMutating = true;
 try {
+syncConfigTheme();
 var headerCard = document.querySelector('.rc-header-card');
 if (headerCard) {
 var hdrCell = headerCard.closest('.mdl-cell');
@@ -635,7 +742,7 @@ var candHeadings = [];
 rawHeadings.forEach(function(h) {
 if (h.closest('.rc-header-card')) return;
 var txt = (h.textContent || '').trim();
-if (txt === 'Collection and Retention' || txt === 'Collection & Retention' || txt === 'Metrics to Collect' || txt === 'Security & OAuth Token' || txt === 'Logging' || h.classList.contains('section-title') || h.classList.contains('mdl-card__title-text') || h.classList.contains('collapse-title')) {
+if (txt === 'Collection and Retention' || txt === 'Collection & Retention' || txt === 'Metrics to Collect' || txt === 'Graph Views' || txt === 'Security & OAuth Token' || txt === 'Logging' || h.classList.contains('section-title') || h.classList.contains('mdl-card__title-text') || h.classList.contains('collapse-title')) {
 if (candHeadings.indexOf(h) === -1) candHeadings.push(h);
 }
 });
@@ -712,15 +819,39 @@ setTimeout(applyUi2Styling, 50); setTimeout(applyUi2Styling, 200);
 if (window.MutationObserver) {
 var rafPending = false;
 var observer = new MutationObserver(function() {
+if (!document.getElementById('rcModernMetricSelector') && !document.querySelector('.rc-header-card')) { observer.disconnect(); return; }
 if (isMutating || rafPending) return;
 rafPending = true;
 requestAnimationFrame(function() { rafPending = false; applyUi2Styling(); });
 });
 observer.observe(document.body, { childList: true, subtree: true });
 }
-"""
+};"""
     }
-    return "${getSharedUi2HeadLinks()}${cachedBody}<script>(function(){var appId='${appIdStr}';var metricCatalog=${metricPickerJson};${getSharedJsPrelude()}${cachedScript}})();</script>"
+}
+
+String renderConfigPageUi2Styles() {
+    String appIdStr = app?.id ? app.id.toString() : "0"
+    String tzId = ((location.timeZone ?: TimeZone.getDefault()).ID ?: "UTC").toString().replace("'", "")
+    List<Map> metricPickerItems = METRIC_COLLECTION_CATALOG.collect { Map m ->
+        String sName = m.setting as String
+        Boolean isSel = (settings == null || settings[sName] != false)
+        [setting: sName, title: (m.title as String), icon: (m.icon as String), selected: isSel]
+    }
+    String bootJson = groovy.json.JsonOutput.toJson([
+        appId        : appIdStr,
+        hubTimeZone  : tzId,
+        metricCatalog: metricPickerItems
+    ]).replace("</script>", "<\\/script>")
+    String mountFn = "_rcMountMetricConfig_${STATIC_BUNDLE_VERSION}"
+    String rawTok = (state.accessToken ?: "").toString()
+    if (rawTok) {
+        String tokenEnc = URLEncoder.encode(rawTok, "UTF-8")
+        String cssUrl = "/apps/api/${appIdStr}/api/asset?k=config_css&v=${STATIC_BUNDLE_VERSION}&access_token=${tokenEnc}"
+        String jsUrl = "/apps/api/${appIdStr}/api/asset?k=config_js&v=${STATIC_BUNDLE_VERSION}&access_token=${tokenEnc}"
+        return """${getSharedUi2HeadLinks()}<style class="rc-critical-style">${getCriticalAntiFoucCss()}</style><link rel="stylesheet" href="${cssUrl}"><script>(function(){var b=${bootJson},fn='${mountFn}',u='${jsUrl}';if(typeof window[fn]==='function'){window[fn](b);return;}var s=document.createElement('script');s.src=u;s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>"""
+    }
+    return """${getSharedUi2HeadLinks()}<style class="rc-theme-style">${getConfigPageCssBlock()}</style><script>(function(){${getConfigPageBundleJs()}window['${mountFn}'](${bootJson});})();</script>"""
 }
 
 String renderInlineRetentionValidation() {
@@ -733,12 +864,17 @@ Boolean isAppDisabled() {
     return (settings?.enableCollection == false) || (app.hasProperty("disabled") && app.disabled == true)
 }
 
+Boolean isRememberChildAccordionsEnabled() {
+    return (settings?.rememberChildAccordions != false)
+}
+
 void ensureInitialInstallAndDefaultChild() {
     if (state.initialSetupComplete) return
     state.initialSetupComplete = true
     try {
         if (settings?.enableCollection == null) app.updateSetting("enableCollection", [type: "bool", value: true])
         if (settings?.retentionDays == null) app.updateSetting("retentionDays", [type: "number", value: 365])
+        if (settings?.rememberChildAccordions == null) app.updateSetting("rememberChildAccordions", [type: "bool", value: true])
         [
             "trackFreeOs", "trackCpuAvg", "trackTotalJava", "trackFreeJava",
             "trackDirectJava", "trackDatabaseSize", "trackStorageSize", "trackGatewayPing",
@@ -793,6 +929,7 @@ void ensureInitialInstallAndDefaultChild() {
 
 void installed() {
     debugLog("installed() called.")
+    state.installCommitted = true
     if (!state.accessToken) {
         try {
             createAccessToken()
@@ -807,6 +944,7 @@ void installed() {
 
 void updated() {
     debugLog("updated() called.")
+    state.installCommitted = true
     flushWriteBuffer()
     if (!state.accessToken) {
         try {
@@ -1254,6 +1392,10 @@ void deleteHubFileDirect(String fileName) {
             MEMORY_CACHE.remove("activeDayFileBytes")
         }
         deleteHubFile(fileName)
+        java.util.regex.Matcher mDel = (fileName =~ METRIC_FILE_PATTERN)
+        if (mDel.matches()) {
+            evictHistoricalDayCache(mDel.group(1))
+        }
         MEMORY_CACHE.remove("storageSizeMb")
         Map cachedFiles = MEMORY_CACHE.get("hubFileNames")
         if (cachedFiles?.data instanceof List) {
@@ -1635,6 +1777,7 @@ void clearAllDataFiles() {
     state.cachedHubFiles = []
     state.pendingAnnotations = []
     MEMORY_CACHE.clear()
+    bumpDataRevision()
     state.lastStorageSizeMb = 0.0
     state.avgWeeklyStorageKb = null
     state.weeklyStorageCalculatedOnce = true
@@ -1649,15 +1792,23 @@ def handleApiClear() {
         return render(status: 401, text: "Unauthorized")
     }
     clearAllDataFiles()
-    return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: true]))
+    return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: true, dataRevision: getDataRevision()]))
 }
 
 String readMetricFileTextForDate(String dateStr) {
-    if (!dateStr || !(dateStr ==~ /^\d{4}-\d{2}-\d{2}$/)) {
+    if (!dateStr || !(dateStr ==~ ISO_DATE_ONLY_PATTERN)) {
         return ""
     }
     TimeZone tz = location.timeZone ?: TimeZone.getDefault()
     String todayStr = new Date(now()).format("yyyy-MM-dd", tz)
+    Boolean isPastDay = (dateStr < todayStr)
+    if (isPastDay) {
+        Map cachedHist = MEMORY_CACHE.get("histDayText_${dateStr}")
+        if (cachedHist?.data instanceof String && ((String) cachedHist.data).length() > 0) {
+            cachedHist.time = now()
+            return (String) cachedHist.data
+        }
+    }
     String rawName = "rc_hub_metrics_${dateStr}.json"
     String gzName = "rc_hub_metrics_${dateStr}.json.gz"
     String content = ""
@@ -1690,6 +1841,10 @@ String readMetricFileTextForDate(String dateStr) {
         debugLog("readMetricFileTextForDate error for ${dateStr}: ${e.message}")
     }
 
+    if (isPastDay && content) {
+        cacheHistoricalDayText(dateStr, content)
+    }
+
     if (dateStr == todayStr) {
         List<String> buffered = getBufferedLinesForToday()
         if (buffered && !buffered.isEmpty()) {
@@ -1719,8 +1874,88 @@ def handleApiGetMetricFile() {
         java.util.regex.Matcher m = (params.name.toString() =~ METRIC_FILE_PATTERN)
         if (m.matches()) dateStr = m.group(1)
     }
+    TimeZone tz = location.timeZone ?: TimeZone.getDefault()
+    String todayStr = new Date(now()).format("yyyy-MM-dd", tz)
+    Boolean isImmutablePast = Boolean.valueOf(dateStr && (dateStr ==~ ISO_DATE_ONLY_PATTERN) && dateStr < todayStr)
     String text = readMetricFileTextForDate(dateStr)
-    return render(contentType: "text/plain", data: text)
+    Map<String, String> hdrs = (isImmutablePast && text)
+        ? ["Cache-Control": "private, max-age=604800, immutable"]
+        : ["Cache-Control": "no-store"]
+    return render(contentType: "text/plain; charset=utf-8", headers: hdrs, data: text)
+}
+
+Map buildMetricFilesBatchPayload(def rawFrom, def rawTo, def rawDates) {
+    TimeZone tz = location.timeZone ?: TimeZone.getDefault()
+    String todayStr = new Date(now()).format("yyyy-MM-dd", tz)
+    List<String> targetDates = []
+    String datesCsv = (rawDates ?: "").toString().trim()
+    if (datesCsv) {
+        datesCsv.split(",").each { String tok ->
+            String d = tok.trim()
+            if ((d ==~ ISO_DATE_ONLY_PATTERN) && !targetDates.contains(d)) {
+                targetDates << d
+            }
+        }
+    } else {
+        String fromStr = (rawFrom ?: "").toString().trim()
+        String toStr = (rawTo ?: "").toString().trim()
+        List<String> stored = getStoredDates(false)
+        stored.each { String d ->
+            if ((!fromStr || d >= fromStr) && (!toStr || d <= toStr)) {
+                targetDates << d
+            }
+        }
+    }
+    if (targetDates.size() > 90) {
+        targetDates = targetDates.takeRight(90)
+    }
+    Map<String, String> filesMap = new LinkedHashMap<String, String>()
+    targetDates.each { String d ->
+        String txt = readMetricFileTextForDate(d)
+        if (txt) {
+            filesMap[d] = txt
+        }
+    }
+    Boolean allImmutable = (!targetDates.isEmpty() && targetDates.every { String d -> d < todayStr })
+    return [
+        success  : true,
+        rev      : getDataRevision(),
+        immutable: allImmutable,
+        files    : filesMap
+    ]
+}
+
+def handleApiGetMetricFilesBatch() {
+    if (!isConstantTimeTokenValid(params.access_token as String)) {
+        return render(status: 401, text: "Unauthorized")
+    }
+    Map payload = buildMetricFilesBatchPayload(params.from, params.to, params.dates)
+    Boolean isImm = (payload.immutable == true)
+    Map<String, String> hdrs = isImm
+        ? ["Cache-Control": "private, max-age=604800, immutable"]
+        : ["Cache-Control": "no-store"]
+    return render(contentType: "application/json; charset=utf-8", headers: hdrs, data: groovy.json.JsonOutput.toJson(payload))
+}
+
+def handleApiStaticAsset() {
+    if (!isConstantTimeTokenValid(params.access_token as String)) {
+        return render(status: 401, text: "Unauthorized")
+    }
+    String k = (params.k ?: "").toString().trim()
+    Map<String, String> immHeaders = ["Cache-Control": "private, max-age=31536000, immutable"]
+    if (k == "parent_css") {
+        return render(contentType: "text/css; charset=utf-8", headers: immHeaders, data: getCombinedParentCssBlock())
+    }
+    if (k == "parent_js") {
+        return render(contentType: "application/javascript; charset=utf-8", headers: immHeaders, data: getParentDashboardBundleJs())
+    }
+    if (k == "config_css") {
+        return render(contentType: "text/css; charset=utf-8", headers: immHeaders, data: getConfigPageCssBlock())
+    }
+    if (k == "config_js") {
+        return render(contentType: "application/javascript; charset=utf-8", headers: immHeaders, data: getConfigPageBundleJs())
+    }
+    return render(status: 404, text: "Not found")
 }
 
 def handleApiGetLiveMetrics() {
@@ -2009,10 +2244,13 @@ def handleApiUploadMetricFile() {
             }
             if (ok && dateStr < todayStr) {
                 state.weeklyStorageCalculatedOnce = false
+                bumpDataRevision()
+            } else if (ok) {
+                evictHistoricalDayCache(dateStr)
             }
             debugLog("handleApiUploadMetricFile: Imported ${records.size()} record(s) for ${dateStr} (success: ${ok})")
         }
-        return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: ok]))
+        return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: ok, dataRevision: getDataRevision()]))
     } catch (Exception e) {
         log.error("handleApiUploadMetricFile exception: ${e.message}")
     }
@@ -2021,6 +2259,7 @@ def handleApiUploadMetricFile() {
 
 Boolean saveMetricRecordsForDate(String dateStr, List<Map> records, String todayStr) {
     if (!dateStr || !records || records.isEmpty()) return false
+    evictHistoricalDayCache(dateStr)
     String rawName = "rc_hub_metrics_${dateStr}.json"
     String gzName = "rc_hub_metrics_${dateStr}.json.gz"
     if (dateStr < todayStr) {
@@ -2098,217 +2337,334 @@ Long parseIsoTimestampToEpoch(String tsStr) {
     return null
 }
 
+void updateBackfillStatus(Map patch) {
+    String k = (app?.id ?: 0).toString()
+    Map prev = BACKFILL_STATUS.get(k) ?: [:]
+    Map next = new LinkedHashMap(prev)
+    if (patch != null) next.putAll(patch)
+    next.updatedAt = now()
+    BACKFILL_STATUS.put(k, next)
+}
+
 Map importHistoricalEventsRetroactively() {
-    flushWriteBuffer()
-    List<String> storedDatesList = getStoredDates(true)
-    if (!storedDatesList || storedDatesList.isEmpty()) {
-        return [importedCount: 0, clientPendingByDate: [:]]
-    }
-    Set<String> storedDates = new HashSet<String>(storedDatesList)
-
-    TimeZone tz = location.timeZone ?: TimeZone.getDefault()
-    String todayStr = new Date(now()).format("yyyy-MM-dd", tz)
-    List<Map> candidateEvents = []
-
-    // Determine earliest stored metric date (minus 2 days buffer) for querying location events
-    Date queryStartDate = new Date(now() - (365L * 86400000L))
+    long tStart = now()
+    updateBackfillStatus([
+        running      : true,
+        phase        : "starting",
+        message      : "Preparing backfill...",
+        current      : 0,
+        total        : 0,
+        importedCount: 0,
+        daysUpdated  : 0
+    ])
     try {
-        String earliestDateStr = storedDatesList.sort()[0]
-        Long earliestEpoch = parseIsoTimestampToEpoch(earliestDateStr)
-        if (earliestEpoch != null && earliestEpoch > 0L) {
-            queryStartDate = new Date(earliestEpoch - (2L * 86400000L))
+        flushWriteBuffer()
+        List<String> storedDatesList = getStoredDates(true)
+        if (!storedDatesList || storedDatesList.isEmpty()) {
+            updateBackfillStatus([
+                running      : false,
+                phase        : "done",
+                message      : "No metric files yet",
+                importedCount: 0,
+                daysUpdated  : 0
+            ])
+            return [
+                importedCount      : 0,
+                daysUpdated        : 0,
+                noMetricFiles      : true,
+                weeklyStorage      : formatWeeklyStorageConsumption(),
+                clientPendingByDate: [:]
+            ]
         }
-    } catch (Exception ignored) {}
+        Set<String> storedDates = new HashSet<String>(storedDatesList)
 
-    // 1. Local backups from /hub2/localBackups
-    try {
-        String lbText = fetchEndpoint("/hub2/localBackups", 1000)
-        if (lbText && lbText.trim().startsWith("[")) {
-            def parsedLb = new groovy.json.JsonSlurper().parseText(lbText)
-            if (parsedLb instanceof List) {
-                parsedLb.each { item ->
-                    if (item instanceof Map) {
-                        String tsStr = (item.createTimeOrig ?: "").toString().trim()
-                        if (tsStr) {
-                            Long ep = parseIsoTimestampToEpoch(tsStr)
-                            if (ep != null && ep > 0L) {
-                                candidateEvents << [epoch: ep, label: "local backup", category: "local_backup"]
+        TimeZone tz = location.timeZone ?: TimeZone.getDefault()
+        String todayStr = new Date(now()).format("yyyy-MM-dd", tz)
+        List<Map> candidateEvents = []
+        List<String> attrNames = ["systemStart", "cloudBackup", "mode", "zigbeeOn", "zigbeeOff", "zigbeeStatus"]
+        int totalSources = 1 + attrNames.size()
+
+        // Determine earliest stored metric date (minus 2 days buffer) for querying location events
+        Date queryStartDate = new Date(now() - (365L * 86400000L))
+        try {
+            String earliestDateStr = storedDatesList.sort()[0]
+            Long earliestEpoch = parseIsoTimestampToEpoch(earliestDateStr)
+            if (earliestEpoch != null && earliestEpoch > 0L) {
+                queryStartDate = new Date(earliestEpoch - (2L * 86400000L))
+            }
+        } catch (Exception ignored) {}
+
+        // 1. Local backups from /hub2/localBackups
+        updateBackfillStatus([
+            running      : true,
+            phase        : "scanning",
+            message      : "Scanning sources (1/${totalSources})...",
+            current      : 1,
+            total        : totalSources,
+            importedCount: 0,
+            daysUpdated  : 0
+        ])
+        try {
+            String lbText = fetchEndpoint("/hub2/localBackups", 1000)
+            if (lbText && lbText.trim().startsWith("[")) {
+                def parsedLb = new groovy.json.JsonSlurper().parseText(lbText)
+                if (parsedLb instanceof List) {
+                    parsedLb.each { item ->
+                        if (item instanceof Map) {
+                            String tsStr = (item.createTimeOrig ?: "").toString().trim()
+                            if (tsStr) {
+                                Long ep = parseIsoTimestampToEpoch(tsStr)
+                                if (ep != null && ep > 0L) {
+                                    candidateEvents << [epoch: ep, label: "local backup", category: "local_backup"]
+                                }
                             }
                         }
                     }
                 }
             }
+        } catch (Exception e) {
+            debugLog("importHistoricalEventsRetroactively localBackups error: ${e.message}")
         }
-    } catch (Exception e) {
-        debugLog("importHistoricalEventsRetroactively localBackups error: ${e.message}")
-    }
 
-    // 2. Location event history via Hubitat's getLocationEventsSince()
-    try {
-        List sysStartEvents = []
-        List<String> attrNames = ["systemStart", "cloudBackup", "mode", "zigbeeOn", "zigbeeOff", "zigbeeStatus"]
-        attrNames.each { String attrName ->
-            def attrEvents = null
-            try {
-                attrEvents = getLocationEventsSince(attrName, queryStartDate, [max: 2000])
-            } catch (Exception ignored) {
-                try { attrEvents = getLocationEventsSince(attrName, queryStartDate) } catch (Exception ignored2) {}
-            }
-            if (attrEvents) {
-                attrEvents.each { evt ->
-                    long ep = (evt?.unixTime ?: evt?.date?.time ?: 0L) as Long
-                    String eName = (evt?.name ?: attrName).toString().trim()
-                    String eVal = (evt?.value ?: "").toString().trim()
-                    if (ep <= 0L || !eName) return
+        // 2. Location event history via Hubitat's getLocationEventsSince()
+        try {
+            List sysStartEvents = []
+            attrNames.eachWithIndex { String attrName, int idx ->
+                updateBackfillStatus([
+                    running      : true,
+                    phase        : "scanning",
+                    message      : "Scanning sources (${idx + 2}/${totalSources})...",
+                    current      : idx + 2,
+                    total        : totalSources,
+                    importedCount: 0,
+                    daysUpdated  : 0
+                ])
+                def attrEvents = null
+                try {
+                    attrEvents = getLocationEventsSince(attrName, queryStartDate, [max: 2000])
+                } catch (Exception ignored) {
+                    try { attrEvents = getLocationEventsSince(attrName, queryStartDate) } catch (Exception ignored2) {}
+                }
+                if (attrEvents) {
+                    attrEvents.each { evt ->
+                        long ep = (evt?.unixTime ?: evt?.date?.time ?: 0L) as Long
+                        String eName = (evt?.name ?: attrName).toString().trim()
+                        String eVal = (evt?.value ?: "").toString().trim()
+                        if (ep <= 0L || !eName) return
 
-                    if (eName == "systemStart") {
-                        sysStartEvents << [epoch: ep, version: eVal]
-                    } else if (eName == "cloudBackup") {
-                        String valLower = eVal.toLowerCase()
-                        boolean isFail = valLower.contains("fail") || valLower.contains("error") || valLower == "false"
-                        candidateEvents << [epoch: ep, label: (isFail ? "cloud backup failed" : "cloud backup"), category: "cloud_backup"]
-                    } else if (eName == "mode") {
-                        String cleanMode = eVal.replaceAll(/[\r\n<>|;]/, "").take(40)
-                        if (cleanMode) {
-                            candidateEvents << [epoch: ep, label: "mode = ${cleanMode}", category: "mode"]
-                        }
-                    } else if (eName == "zigbeeOn" || eName == "zigbeeOff" || eName == "zigbeeStatus") {
-                        String nameLower = eName.toLowerCase()
-                        String valLower = eVal.toLowerCase()
-                        if (nameLower == "zigbeeoff" || valLower == "off" || valLower == "disabled") {
-                            candidateEvents << [epoch: ep, label: "zigbee = off", category: "zigbee"]
-                        } else if (nameLower == "zigbeeon" || valLower == "on" || valLower == "enabled") {
-                            candidateEvents << [epoch: ep, label: "zigbee = on", category: "zigbee"]
+                        if (eName == "systemStart") {
+                            sysStartEvents << [epoch: ep, version: eVal]
+                        } else if (eName == "cloudBackup") {
+                            String valLower = eVal.toLowerCase()
+                            boolean isFail = valLower.contains("fail") || valLower.contains("error") || valLower == "false"
+                            candidateEvents << [epoch: ep, label: (isFail ? "cloud backup failed" : "cloud backup"), category: "cloud_backup"]
+                        } else if (eName == "mode") {
+                            String cleanMode = eVal.replaceAll(/[\r\n<>|;]/, "").take(40)
+                            if (cleanMode) {
+                                candidateEvents << [epoch: ep, label: "mode = ${cleanMode}", category: "mode"]
+                            }
+                        } else if (eName == "zigbeeOn" || eName == "zigbeeOff" || eName == "zigbeeStatus") {
+                            String nameLower = eName.toLowerCase()
+                            String valLower = eVal.toLowerCase()
+                            if (nameLower == "zigbeeoff" || valLower == "off" || valLower == "disabled") {
+                                candidateEvents << [epoch: ep, label: "zigbee = off", category: "zigbee"]
+                            } else if (nameLower == "zigbeeon" || valLower == "on" || valLower == "enabled") {
+                                candidateEvents << [epoch: ep, label: "zigbee = on", category: "zigbee"]
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if (!sysStartEvents.isEmpty()) {
-            sysStartEvents.sort { a, b -> (a.epoch as Long) <=> (b.epoch as Long) }
-            String prevVer = null
-            sysStartEvents.each { Map se ->
-                String ver = (se.version ?: "").toString().trim()
-                String lbl = "reboot"
-                if (prevVer != null && ver && ver != prevVer && (ver ==~ /^\d+\.\d+\.\d+(?:\.\d+)?$/)) {
-                    lbl = ver
-                }
-                if (ver) prevVer = ver
-                candidateEvents << [epoch: (se.epoch as Long), label: lbl, category: "systemStart"]
-            }
-        }
-    } catch (Exception e) {
-        debugLog("importHistoricalEventsRetroactively getLocationEventsSince error: ${e.message}")
-    }
-
-    if (candidateEvents.isEmpty()) {
-        return [importedCount: 0, clientPendingByDate: [:]]
-    }
-
-    Map<String, List<Map>> eventsByDate = [:]
-    candidateEvents.each { Map ev ->
-        String dStr = new Date(ev.epoch as Long).format("yyyy-MM-dd", tz)
-        if (storedDates.contains(dStr)) {
-            if (eventsByDate[dStr] == null) {
-                eventsByDate[dStr] = []
-            }
-            eventsByDate[dStr] << ev
-        }
-    }
-
-    int importedCount = 0
-    Map<String, List<Map>> clientPendingByDate = [:]
-    Pattern fwVerPattern = ~/^\d+\.\d+\.\d+(?:\.\d+)?$/
-
-    eventsByDate.each { String dateStr, List<Map> dayEvents ->
-        dayEvents.sort { a, b -> (a.epoch as Long) <=> (b.epoch as Long) }
-        String rawText = readMetricFileTextForDate(dateStr)
-        if (!rawText) {
-            clientPendingByDate[dateStr] = dayEvents
-            return
-        }
-        List<Map> records = parseMetricRecordsFromText(rawText, false)
-        if (!records || records.isEmpty()) {
-            clientPendingByDate[dateStr] = dayEvents
-            return
-        }
-
-        records.sort { a, b -> ((a.e ?: 0L) as Long) <=> ((b.e ?: 0L) as Long) }
-
-        boolean fileModified = false
-        dayEvents.each { Map ev ->
-            long evEpoch = ev.epoch as Long
-            String evLabel = ev.label as String
-            String evCat = ev.category as String
-
-            Map closestRec = null
-            long minDiff = Long.MAX_VALUE
-            for (int i = 0; i < records.size(); i++) {
-                Map r = records[i]
-                long rEpoch = (r.e ?: 0L) as Long
-                if (rEpoch <= 0L) continue
-                long diff = Math.abs(rEpoch - evEpoch)
-                if (diff < minDiff) {
-                    minDiff = diff
-                    closestRec = r
+            if (!sysStartEvents.isEmpty()) {
+                sysStartEvents.sort { a, b -> (a.epoch as Long) <=> (b.epoch as Long) }
+                String prevVer = null
+                sysStartEvents.each { Map se ->
+                    String ver = (se.version ?: "").toString().trim()
+                    String lbl = "reboot"
+                    if (prevVer != null && ver && ver != prevVer && (ver ==~ /^\d+\.\d+\.\d+(?:\.\d+)?$/)) {
+                        lbl = ver
+                    }
+                    if (ver) prevVer = ver
+                    candidateEvents << [epoch: (se.epoch as Long), label: lbl, category: "systemStart"]
                 }
             }
+        } catch (Exception e) {
+            debugLog("importHistoricalEventsRetroactively getLocationEventsSince error: ${e.message}")
+        }
 
-            // Require closest data point within 15 minutes (900,000 ms) so events outside recorded periods are ignored
-            if (closestRec == null || minDiff > 900000L) return
-            long closestEpoch = (closestRec.e ?: 0L) as Long
+        Map<String, List<Map>> eventsByDate = new TreeMap<String, List<Map>>()
+        candidateEvents.each { Map ev ->
+            String dStr = new Date(ev.epoch as Long).format("yyyy-MM-dd", tz)
+            if (storedDates.contains(dStr)) {
+                if (eventsByDate[dStr] == null) {
+                    eventsByDate[dStr] = []
+                }
+                eventsByDate[dStr] << ev
+            }
+        }
 
-            // Check if an equivalent annotation already exists within +-10 minutes (600,000 ms)
-            boolean alreadyExists = false
-            for (int i = 0; i < records.size(); i++) {
-                Map r = records[i]
-                long rEpoch = (r.e ?: 0L) as Long
-                if (Math.abs(rEpoch - evEpoch) <= 600000L || rEpoch == closestEpoch) {
-                    String existingA = (r.a ?: "").toString().trim()
-                    if (existingA) {
-                        String[] tokens = existingA.split(";")
-                        for (int t = 0; t < tokens.length; t++) {
-                            String tok = tokens[t].trim()
-                            if (!tok) continue
-                            if (evCat == "systemStart") {
-                                if (tok.equalsIgnoreCase("reboot") || (tok ==~ fwVerPattern)) {
+        if (eventsByDate.isEmpty()) {
+            updateBackfillStatus([
+                running      : false,
+                phase        : "done",
+                message      : "✓ Up to date (0 events added)",
+                importedCount: 0,
+                daysUpdated  : 0
+            ])
+            return [
+                importedCount      : 0,
+                daysUpdated        : 0,
+                noMetricFiles      : false,
+                weeklyStorage      : formatWeeklyStorageConsumption(),
+                clientPendingByDate: [:]
+            ]
+        }
+
+        int importedCount = 0
+        int daysUpdated = 0
+        int totalDays = eventsByDate.size()
+        int dayIdx = 0
+        Map<String, List<Map>> clientPendingByDate = [:]
+        Pattern fwVerPattern = ~/^\d+\.\d+\.\d+(?:\.\d+)?$/
+
+        eventsByDate.each { String dateStr, List<Map> dayEvents ->
+            dayIdx++
+            updateBackfillStatus([
+                running      : true,
+                phase        : "saving",
+                message      : "Merging day ${dayIdx}/${totalDays} (${importedCount} added)...",
+                current      : dayIdx,
+                total        : totalDays,
+                importedCount: importedCount,
+                daysUpdated  : daysUpdated
+            ])
+
+            dayEvents.sort { a, b -> (a.epoch as Long) <=> (b.epoch as Long) }
+            String rawText = readMetricFileTextForDate(dateStr)
+            if (!rawText) {
+                clientPendingByDate[dateStr] = dayEvents
+                return
+            }
+            List<Map> records = parseMetricRecordsFromText(rawText, false)
+            if (!records || records.isEmpty()) {
+                clientPendingByDate[dateStr] = dayEvents
+                return
+            }
+
+            records.sort { a, b -> ((a.e ?: 0L) as Long) <=> ((b.e ?: 0L) as Long) }
+
+            boolean fileModified = false
+            dayEvents.each { Map ev ->
+                long evEpoch = ev.epoch as Long
+                String evLabel = ev.label as String
+                String evCat = ev.category as String
+
+                Map closestRec = null
+                long minDiff = Long.MAX_VALUE
+                for (int i = 0; i < records.size(); i++) {
+                    Map r = records[i]
+                    long rEpoch = (r.e ?: 0L) as Long
+                    if (rEpoch <= 0L) continue
+                    long diff = Math.abs(rEpoch - evEpoch)
+                    if (diff < minDiff) {
+                        minDiff = diff
+                        closestRec = r
+                    }
+                }
+
+                // Require closest data point within 15 minutes (900,000 ms) so events outside recorded periods are ignored
+                if (closestRec == null || minDiff > 900000L) return
+                long closestEpoch = (closestRec.e ?: 0L) as Long
+
+                // Check if an equivalent annotation already exists within +-10 minutes (600,000 ms)
+                boolean alreadyExists = false
+                for (int i = 0; i < records.size(); i++) {
+                    Map r = records[i]
+                    long rEpoch = (r.e ?: 0L) as Long
+                    if (Math.abs(rEpoch - evEpoch) <= 600000L || rEpoch == closestEpoch) {
+                        String existingA = (r.a ?: "").toString().trim()
+                        if (existingA) {
+                            String[] tokens = existingA.split(";")
+                            for (int t = 0; t < tokens.length; t++) {
+                                String tok = tokens[t].trim()
+                                if (!tok) continue
+                                if (evCat == "systemStart") {
+                                    if (tok.equalsIgnoreCase("reboot") || (tok ==~ fwVerPattern)) {
+                                        alreadyExists = true
+                                        break
+                                    }
+                                } else if (tok.equalsIgnoreCase(evLabel)) {
                                     alreadyExists = true
                                     break
                                 }
-                            } else if (tok.equalsIgnoreCase(evLabel)) {
-                                alreadyExists = true
-                                break
                             }
                         }
                     }
+                    if (alreadyExists) break
                 }
-                if (alreadyExists) break
+
+                if (!alreadyExists) {
+                    String curA = (closestRec.a ?: "").toString().trim()
+                    String nextA = curA ? "${curA}; ${evLabel}" : evLabel
+                    closestRec.a = nextA.replaceAll(/[\r\n<>]/, "").take(160)
+                    fileModified = true
+                    importedCount++
+                }
             }
 
-            if (!alreadyExists) {
-                String curA = (closestRec.a ?: "").toString().trim()
-                String nextA = curA ? "${curA}; ${evLabel}" : evLabel
-                closestRec.a = nextA.replaceAll(/[\r\n<>]/, "").take(160)
-                fileModified = true
-                importedCount++
+            if (fileModified) {
+                updateBackfillStatus([
+                    running      : true,
+                    phase        : "saving",
+                    message      : "Saving day ${dayIdx}/${totalDays} (${importedCount} added)...",
+                    current      : dayIdx,
+                    total        : totalDays,
+                    importedCount: importedCount,
+                    daysUpdated  : daysUpdated
+                ])
+                Boolean saved = saveMetricRecordsForDate(dateStr, records, todayStr)
+                if (saved) {
+                    daysUpdated++
+                }
             }
         }
 
-        if (fileModified) {
-            saveMetricRecordsForDate(dateStr, records, todayStr)
+        if (daysUpdated > 0) {
+            bumpDataRevision()
+            recalculateWeeklyStorageKb()
+        }
+        String doneMsg = (importedCount > 0)
+            ? "✓ Backfilled ${importedCount} ${importedCount == 1 ? 'event' : 'events'} (${daysUpdated} ${daysUpdated == 1 ? 'day' : 'days'})"
+            : "✓ Up to date (0 events added)"
+        updateBackfillStatus([
+            running      : false,
+            phase        : "done",
+            message      : doneMsg,
+            importedCount: importedCount,
+            daysUpdated  : daysUpdated
+        ])
+        debugLog("importHistoricalEventsRetroactively: Scanned ${candidateEvents.size()} candidate event(s), backfilled ${importedCount} annotation(s) across ${daysUpdated} day(s) in ${now() - tStart}ms.")
+        return [
+            importedCount      : importedCount,
+            daysUpdated        : daysUpdated,
+            noMetricFiles      : false,
+            dataRevision       : getDataRevision(),
+            weeklyStorage      : formatWeeklyStorageConsumption(),
+            clientPendingByDate: clientPendingByDate
+        ]
+    } finally {
+        String k = (app?.id ?: 0).toString()
+        Map cur = BACKFILL_STATUS.get(k)
+        if (cur?.running == true) {
+            updateBackfillStatus([running: false])
         }
     }
-
-    if (importedCount > 0) {
-        recalculateWeeklyStorageKb()
-    }
-    debugLog("importHistoricalEventsRetroactively: Scanned ${candidateEvents.size()} candidate event(s), backfilled ${importedCount} annotation(s).")
-    return [importedCount: importedCount, clientPendingByDate: clientPendingByDate]
 }
 
 def handleApiImportHistoricalEvents() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
+        log.warn("[Hub Metric Graphing] Rejected unauthorized request to /api/importHistoricalEvents.")
         return render(status: 401, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Unauthorized (invalid access token)."]))
     }
     try {
@@ -2316,13 +2672,28 @@ def handleApiImportHistoricalEvents() {
         return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([
             success            : true,
             importedCount      : (res.importedCount ?: 0),
+            daysUpdated        : (res.daysUpdated ?: 0),
+            noMetricFiles      : (res.noMetricFiles == true),
+            dataRevision       : (res.dataRevision ?: getDataRevision()),
+            weeklyStorage      : (res.weeklyStorage ?: "--"),
             clientPendingByDate: (res.clientPendingByDate ?: [:])
         ]))
     } catch (Exception e) {
         String errMsg = "${e.class?.simpleName ?: 'Exception'}: ${e.message ?: e.toString()}"
         log.error("[Hub Metric Graphing] handleApiImportHistoricalEvents error: ${errMsg}")
-        return render(status: 500, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: errMsg]))
+        return render(status: 500, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Failed to backfill historical events. Check Hubitat Logs for details."]))
     }
+}
+
+def handleApiImportHistoricalEventsStatus() {
+    if (!isConstantTimeTokenValid(params.access_token as String)) {
+        log.warn("[Hub Metric Graphing] Rejected unauthorized request to /api/importHistoricalEventsStatus.")
+        return render(status: 401, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Unauthorized"]))
+    }
+    Map st = BACKFILL_STATUS.get((app?.id ?: 0).toString()) ?: [running: false, phase: "idle", message: "", importedCount: 0, daysUpdated: 0]
+    Map resp = new LinkedHashMap(st)
+    resp.success = true
+    return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson(resp))
 }
 
 def handleApiListViews() {
@@ -2710,6 +3081,7 @@ function escapeHtml(str) { if (!str) return ''; return String(str).replace(/&/g,
 window.initHubitatPrimeSwitches = function(rootEl) {
 var root = rootEl || document;
 root.querySelectorAll('label.mdl-switch').forEach(function(swLabel) {
+if (swLabel.closest && swLabel.closest('#rcModernMetricSelector')) return;
 var cb = swLabel.querySelector('input[type="checkbox"]'); if (!cb) return;
 var txtEl = swLabel.querySelector('.mdl-switch__label'), labelHtml = txtEl ? txtEl.innerHTML : '';
 var rowWrap = document.createElement('div'); rowWrap.className = 'flex align-items-center py-1';
@@ -2729,7 +3101,7 @@ newLbl.className = 'ml-1 cursor-pointer pl-2 rc-pv-switch-label'; newLbl.innerHT
 swLabel.remove();
 });
 root.querySelectorAll('.p-inputswitch').forEach(function(pvSwitch) {
-if (pvSwitch._pvSwitchBound) return;
+if (pvSwitch._pvSwitchBound || (pvSwitch.closest && pvSwitch.closest('#rcModernMetricSelector'))) return;
 pvSwitch._pvSwitchBound = true;
 var cb = pvSwitch.querySelector('input[type="checkbox"]'); if (!cb) return;
 function syncSwitchState() {
@@ -2835,10 +3207,11 @@ Object.defineProperty(sel, 'value', { get: function() { return valDesc.get.call(
 syncFromSelect();
 });
 };
-window.autoCommitHubitatAppInstall = function(appId) {
+window.autoCommitHubitatAppInstall = function(appId, alreadyCommitted) {
 if (!appId) return;
 var targetId = String(appId), storageFlag = 'rc_install_committed_' + targetId;
-try { if (sessionStorage.getItem(storageFlag) === 'true') return; } catch (eStorage) {}
+if (alreadyCommitted === true) { try { localStorage.setItem(storageFlag, 'true'); } catch (eA) {} return; }
+try { if (localStorage.getItem(storageFlag) === 'true' || sessionStorage.getItem(storageFlag) === 'true') return; } catch (eStorage) {}
 setTimeout(function() {
 try {
 var bodyParams = new URLSearchParams();
@@ -2853,7 +3226,7 @@ bodyParams.set('formAction', 'update');
 if (!bodyParams.get('_action_update')) bodyParams.set('_action_update', 'Done');
 fetch('/installedapp/update/json', {
 method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' }, body: bodyParams.toString()
-}).then(function(resp) { if (resp && resp.ok) { try { sessionStorage.setItem(storageFlag, 'true'); } catch (eS) {} } }).catch(function() {});
+}).then(function(resp) { if (resp && resp.ok) { try { localStorage.setItem(storageFlag, 'true'); sessionStorage.setItem(storageFlag, 'true'); } catch (eS) {} } }).catch(function() {});
 } catch (eCommit) {}
 }, 150);
 };"""
@@ -2902,6 +3275,8 @@ String getSharedCssBlock() {
         [data-theme="dark"] .reliability-attention-icon, [data-hubitat-theme="dark"] .reliability-attention-icon { background-color: rgba(248, 113, 113, 0.2); color: #f87171; }
         .rc-modal-overlay { position: fixed; inset: 0; height: 100%; width: 100%; left: 0; top: 0; display: none; align-items: center; justify-content: center; z-index: 100000; pointer-events: auto; }
         .rc-modal-overlay.rc-modal-open { display: flex !important; }
+        @keyframes rcSpin { to { transform: rotate(360deg); } }
+        .rc-icon-spin { display: inline-block; animation: rcSpin 0.85s linear infinite; }
         """
     }
 }
@@ -2915,67 +3290,30 @@ String getParentAppCssBlock() {
     }
 }
 
-String renderSubAppManagementAccordionHtml(Integer subAppCount = 0) {
-    return """<div id="subAppMgmtAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3" data-pc-name="card" data-pc-section="root"><div class="p-card-body" data-pc-section="body"><div class="p-card-caption" data-pc-section="caption"><div class="p-card-title" data-pc-section="title"><div class="flex align-items-center justify-content-between gap-2"><span>Graph View Management</span><div class="hubitat-summary-right"><span id="subAppTotalCount" class="text-sm text-500 font-normal">${subAppCount} total</span></div></div></div></div><div class="p-card-content" data-pc-section="content"><div class="mb-3"><label class="font-bold pl-2 flex align-items-center mb-2"><span>Existing Graph Views</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Manage your saved Graph Views. Click Open to configure graphs, preview live data, or copy fullscreen and SVG URLs.</span></span></label><div id="subAppListContainer" class="flex flex-column gap-2 w-full"></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-plus text-xl"></i></div><div class="flex-1 min-w-0"><label for="newSubAppNameInput" class="font-bold pl-2 flex align-items-center mb-1"><span>Create New Graph View</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Enter a name for the new Graph View (or leave blank to auto-name), then click Save or Save and Open View.</span></span></label><input type="text" id="newSubAppNameInput" class="p-inputtext p-component w-full border-round-3xl" placeholder="Enter Graph View name..." aria-label="Enter Graph View name..." data-pc-name="inputtext" data-pc-section="root"></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button type="button" id="saveNewSubAppBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-plus"></span><span class="p-button-label">Save</span></button><button type="button" id="saveAndOpenNewSubAppBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-arrow-up-right-from-square"></span><span class="p-button-label">Save and Open View</span></button></div></div></div></div></div>"""
+String renderSubAppManagementAccordionHtml(Integer subAppCount = 0, Boolean viewsLoaded = true) {
+    String totalText = (viewsLoaded == false) ? "Loading..." : "${subAppCount} total"
+    return """<div id="subAppMgmtAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3" data-pc-name="card" data-pc-section="root"><div class="p-card-body" data-pc-section="body"><div class="p-card-caption" data-pc-section="caption"><div class="p-card-title" data-pc-section="title"><div class="flex align-items-center justify-content-between gap-2"><span>Graph View Management</span><div class="hubitat-summary-right"><span id="subAppTotalCount" class="text-sm text-500 font-normal">${totalText}</span></div></div></div></div><div class="p-card-content" data-pc-section="content"><div class="mb-3"><label class="font-bold pl-2 flex align-items-center mb-2"><span>Existing Graph Views</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Manage your saved Graph Views. Click a Graph View to configure graphs, preview live data, or copy fullscreen and SVG URLs.</span></span></label><div id="subAppListContainer" class="flex flex-column gap-2 w-full"></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-plus text-xl"></i></div><div class="flex-1 min-w-0"><label for="newSubAppNameInput" class="font-bold pl-2 flex align-items-center mb-1"><span>Create New Graph View</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Enter a name for the new Graph View (or leave blank to auto-name), then click Save or Save and Open View.</span></span></label><input type="text" id="newSubAppNameInput" class="p-inputtext p-component w-full border-round-3xl" placeholder="Enter Graph View name..." aria-label="Enter Graph View name..." data-pc-name="inputtext" data-pc-section="root"></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button type="button" id="saveNewSubAppBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-plus"></span><span class="p-button-label">Save</span></button><button type="button" id="saveAndOpenNewSubAppBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-arrow-up-right-from-square"></span><span class="p-button-label">Save and Open View</span></button></div></div></div></div></div>"""
 }
 
 String getStaticBottomAccordionsAndModalHtml() {
     return getCachedStaticString("staticBottomAccordionsAndModalHtml") {
-        """<details id="advancedAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Live Values</span></div><div class="hubitat-summary-right"><span class="text-sm text-500 font-normal">Last Read: <span id="lastReadVal">--</span></span><span id="accordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div></summary><div class="rc-accordion-body"><div id="advancedContent"></div></div></details><details id="mgmtAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>File Management</span></div><span id="mgmtAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body flex flex-column gap-3"><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-download text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Export Metric Data</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Download recorded metric data points and event annotations.</p><div id="exportDateRangeGroup" class="rc-export-date-range" style="display:none;"><span class="rc-export-date-label">From</span><select id="exportDateFrom" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select><span class="rc-export-date-label">To</span><select id="exportDateTo" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select></div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="exportJsonBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-file-code"></span><span class="p-button-label">Export to JSON</span></button><button id="exportCsvBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-file-csv"></span><span class="p-button-label">Export to CSV</span></button></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-upload text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Import Metric Data</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Upload external JSON or CSV metrics files. Note: If duplicate entries exist, existing entries on Hubitat will be overwritten with the entries from the imported file.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="importJsonBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-file-code"></span><span class="p-button-label">Import from JSON</span></button><button id="importCsvBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-file-csv"></span><span class="p-button-label">Import from CSV</span></button><input type="file" id="importJsonFileInput" accept=".json" style="display:none;"><input type="file" id="importCsvFileInput" accept=".csv" style="display:none;"></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-clock-rotate-left text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Import Events Retroactively</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Scan Hubitat's Location Event history and local backup records to backfill missing event annotations into your existing daily metric files.<br><strong>Imported events:</strong> Hub reboots, firmware updates, cloud backups &amp; failures, local backups, mode changes, and Zigbee radio on/off events.<br><strong>Not imported:</strong> Wi-Fi on/off, Ethernet on/off, Z-Wave on/off, and Matter on/off (Hubitat does not store historical timestamps for these).</p><div id="importRetroEventsError" class="text-sm mt-2 font-semibold" style="display:none; color: var(--red-500, #dc3545);"></div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="importRetroEventsBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-clock-rotate-left"></span><span id="importRetroEventsBtnLabel" class="p-button-label">Import events retroactively</span></button></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem reliability-healthy-icon"><i class="fa-regular fa-folder-open text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Hubitat File Manager</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Browse and manage stored metric files.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><a href="/hub/fileManager" target="_blank" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 no-underline"><span class="p-button-icon p-button-icon-left fa-regular fa-folder-open"></span><span class="p-button-label">View File Manager</span></a></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-danger"><i class="fa-regular fa-triangle-exclamation text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Reset Storage</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Permanently delete all historical metric files and reset active log caches.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="clearDataBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded p-button-danger px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Clear All Data</span></button></div></div></div></details><div id="rcConfirmModal" class="p-dialog-mask p-component-overlay p-component-overlay-enter rc-modal-overlay" data-pc-section="mask"><div class="p-dialog p-component p-confirm-dialog hubitat-confirm-dialog" role="alertdialog" aria-labelledby="rcConfirmModalTitleText" aria-modal="true" data-pc-name="dialog" data-pc-section="root" style="display: flex; flex-direction: column; pointer-events: auto;" data-pd-focustrap="true"><span class="p-hidden-accessible p-hidden-focusable" tabindex="0" role="presentation" aria-hidden="true" data-p-hidden-accessible="true" data-p-hidden-focusable="true" data-pc-section="firstfocusableelement"></span><div class="p-dialog-header" data-pc-section="header"><span id="rcConfirmModalTitleText" class="p-dialog-title" data-pc-section="title">Confirmation</span><div class="p-dialog-header-icons" data-pc-section="icons"><button id="rcConfirmModalCloseBtn" class="p-dialog-header-icon p-dialog-header-close p-link" aria-label="Close" type="button" data-pc-section="closebutton" data-pc-group-section="headericon" data-pd-ripple="true"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" class="p-icon p-dialog-header-close-icon" aria-hidden="true" data-pc-section="closebuttonicon"><path d="M8.01186 7.00933L12.27 2.75116C12.341 2.68501 12.398 2.60524 12.4375 2.51661C12.4769 2.42798 12.4982 2.3323 12.4999 2.23529C12.5016 2.13827 12.4838 2.0419 12.4474 1.95194C12.4111 1.86197 12.357 1.78024 12.2884 1.71163C12.2198 1.64302 12.138 1.58893 12.0481 1.55259C11.9581 1.51625 11.8617 1.4984 11.7647 1.50011C11.6677 1.50182 11.572 1.52306 11.4834 1.56255C11.3948 1.60204 11.315 1.65898 11.2488 1.72997L6.99067 5.98814L2.7325 1.72997C2.59553 1.60234 2.41437 1.53286 2.22718 1.53616C2.03999 1.53946 1.8614 1.61529 1.72901 1.74767C1.59663 1.88006 1.5208 2.05865 1.5175 2.24584C1.5142 2.43303 1.58368 2.61419 1.71131 2.75116L5.96948 7.00933L1.71131 11.2675C1.576 11.403 1.5 11.5866 1.5 11.7781C1.5 11.9696 1.576 12.1532 1.71131 12.2887C1.84679 12.424 2.03043 12.5 2.2219 12.5C2.41338 12.5 2.59702 12.424 2.7325 12.2887L6.99067 8.03052L11.2488 12.2887C11.3843 12.424 11.568 12.5 11.7594 12.5C11.9509 12.5 12.1346 12.424 12.27 12.2887C12.4053 12.1532 12.4813 11.9696 12.4813 11.7781C12.4813 11.5866 12.4053 11.403 12.27 11.2675L8.01186 7.00933Z" fill="currentColor"></path></svg><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button></div></div><div class="p-dialog-content" data-pc-section="content"><span id="rcConfirmModalIcon" class="fa-regular fa-triangle-exclamation p-confirm-dialog-icon"></span><span id="rcConfirmModalBody" class="p-confirm-dialog-message">Are you sure?</span></div><div class="p-dialog-footer" data-pc-section="footer"><button id="rcConfirmModalCancelBtn" class="p-button p-component p-confirm-dialog-reject p-button-primary" type="button" aria-label="No" autofocus="" data-pc-name="rejectbutton" data-pc-extend="button" data-pc-section="root" data-pd-ripple="true"><span class="p-button-label" data-pc-section="label">No</span><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button><button id="rcConfirmModalConfirmBtn" class="p-button p-component p-confirm-dialog-accept p-button-text" type="button" aria-label="Yes" data-pc-name="acceptbutton" data-pc-extend="button" data-pc-section="root" data-pd-ripple="true"><span id="rcConfirmModalConfirmText" class="p-button-label" data-pc-section="label">Yes</span><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button></div><span class="p-hidden-accessible p-hidden-focusable" tabindex="0" role="presentation" aria-hidden="true" data-p-hidden-accessible="true" data-p-hidden-focusable="true" data-pc-section="lastfocusableelement"></span></div></div>"""
+        """<details id="advancedAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Live Values</span></div><div class="hubitat-summary-right"><span class="text-sm text-500 font-normal">Last Read: <span id="lastReadVal">--</span></span><span id="accordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div></summary><div class="rc-accordion-body"><div id="advancedContent"></div></div></details><details id="mgmtAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>File Management</span></div><span id="mgmtAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body flex flex-column gap-3"><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-download text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Export Metric Data</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Download recorded metric data points and event annotations.</p><div id="exportDateRangeGroup" class="rc-export-date-range" style="display:none;"><span class="rc-export-date-label">From</span><select id="exportDateFrom" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select><span class="rc-export-date-label">To</span><select id="exportDateTo" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select></div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="exportJsonBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-file-code"></span><span class="p-button-label">Export to JSON</span></button><button id="exportCsvBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-file-csv"></span><span class="p-button-label">Export to CSV</span></button></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-upload text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Import Metric Data</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Upload external JSON or CSV metrics files. Note: If duplicate entries exist, existing entries on Hubitat will be overwritten with the entries from the imported file.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="importJsonBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-file-code"></span><span class="p-button-label">Import from JSON</span></button><button id="importCsvBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-file-csv"></span><span class="p-button-label">Import from CSV</span></button><input type="file" id="importJsonFileInput" accept=".json" style="display:none;"><input type="file" id="importCsvFileInput" accept=".csv" style="display:none;"></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-clock-rotate-left text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Import Events Retroactively</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Scan Hubitat's Location Event history and local backup records to backfill missing event annotations into your existing daily metric files.<br><strong>Imported events:</strong> Hub reboots, firmware updates, cloud backups &amp; failures, local backups, mode changes, and Zigbee radio on/off events.<br><strong>Not imported:</strong> Wi-Fi on/off, Ethernet on/off, Z-Wave on/off, and Matter on/off (Hubitat does not store historical timestamps for these).</p><div id="importRetroEventsError" class="text-sm mt-2 font-semibold" style="display:none; color: var(--red-500, #dc3545);"></div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="importRetroEventsBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span id="importRetroEventsBtnIcon" class="p-button-icon p-button-icon-left fa-regular fa-clock-rotate-left"></span><span id="importRetroEventsBtnLabel" class="p-button-label">Import events retroactively</span></button></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem reliability-healthy-icon"><i class="fa-regular fa-folder-open text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Hubitat File Manager</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Browse and manage stored metric files.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><a href="/hub/fileManager" target="_blank" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 no-underline"><span class="p-button-icon p-button-icon-left fa-regular fa-folder-open"></span><span class="p-button-label">View File Manager</span></a></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-danger"><i class="fa-regular fa-triangle-exclamation text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Reset Storage</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Permanently delete all historical metric files and reset active log caches.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="clearDataBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded p-button-danger px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Clear All Data</span></button></div></div></div></details><div id="rcConfirmModal" class="p-dialog-mask p-component-overlay p-component-overlay-enter rc-modal-overlay" data-pc-section="mask"><div class="p-dialog p-component p-confirm-dialog hubitat-confirm-dialog" role="alertdialog" aria-labelledby="rcConfirmModalTitleText" aria-modal="true" data-pc-name="dialog" data-pc-section="root" style="display: flex; flex-direction: column; pointer-events: auto;" data-pd-focustrap="true"><span class="p-hidden-accessible p-hidden-focusable" tabindex="0" role="presentation" aria-hidden="true" data-p-hidden-accessible="true" data-p-hidden-focusable="true" data-pc-section="firstfocusableelement"></span><div class="p-dialog-header" data-pc-section="header"><span id="rcConfirmModalTitleText" class="p-dialog-title" data-pc-section="title">Confirmation</span><div class="p-dialog-header-icons" data-pc-section="icons"><button id="rcConfirmModalCloseBtn" class="p-dialog-header-icon p-dialog-header-close p-link" aria-label="Close" type="button" data-pc-section="closebutton" data-pc-group-section="headericon" data-pd-ripple="true"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" class="p-icon p-dialog-header-close-icon" aria-hidden="true" data-pc-section="closebuttonicon"><path d="M8.01186 7.00933L12.27 2.75116C12.341 2.68501 12.398 2.60524 12.4375 2.51661C12.4769 2.42798 12.4982 2.3323 12.4999 2.23529C12.5016 2.13827 12.4838 2.0419 12.4474 1.95194C12.4111 1.86197 12.357 1.78024 12.2884 1.71163C12.2198 1.64302 12.138 1.58893 12.0481 1.55259C11.9581 1.51625 11.8617 1.4984 11.7647 1.50011C11.6677 1.50182 11.572 1.52306 11.4834 1.56255C11.3948 1.60204 11.315 1.65898 11.2488 1.72997L6.99067 5.98814L2.7325 1.72997C2.59553 1.60234 2.41437 1.53286 2.22718 1.53616C2.03999 1.53946 1.8614 1.61529 1.72901 1.74767C1.59663 1.88006 1.5208 2.05865 1.5175 2.24584C1.5142 2.43303 1.58368 2.61419 1.71131 2.75116L5.96948 7.00933L1.71131 11.2675C1.576 11.403 1.5 11.5866 1.5 11.7781C1.5 11.9696 1.576 12.1532 1.71131 12.2887C1.84679 12.424 2.03043 12.5 2.2219 12.5C2.41338 12.5 2.59702 12.424 2.7325 12.2887L6.99067 8.03052L11.2488 12.2887C11.3843 12.424 11.568 12.5 11.7594 12.5C11.9509 12.5 12.1346 12.424 12.27 12.2887C12.4053 12.1532 12.4813 11.9696 12.4813 11.7781C12.4813 11.5866 12.4053 11.403 12.27 11.2675L8.01186 7.00933Z" fill="currentColor"></path></svg><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button></div></div><div class="p-dialog-content" data-pc-section="content"><span id="rcConfirmModalIcon" class="fa-regular fa-triangle-exclamation p-confirm-dialog-icon"></span><span id="rcConfirmModalBody" class="p-confirm-dialog-message">Are you sure?</span></div><div class="p-dialog-footer" data-pc-section="footer"><button id="rcConfirmModalCancelBtn" class="p-button p-component p-confirm-dialog-reject p-button-primary" type="button" aria-label="No" autofocus="" data-pc-name="rejectbutton" data-pc-extend="button" data-pc-section="root" data-pd-ripple="true"><span class="p-button-label" data-pc-section="label">No</span><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button><button id="rcConfirmModalConfirmBtn" class="p-button p-component p-confirm-dialog-accept p-button-text" type="button" aria-label="Yes" data-pc-name="acceptbutton" data-pc-extend="button" data-pc-section="root" data-pd-ripple="true"><span id="rcConfirmModalConfirmText" class="p-button-label" data-pc-section="label">Yes</span><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button></div><span class="p-hidden-accessible p-hidden-focusable" tabindex="0" role="presentation" aria-hidden="true" data-p-hidden-accessible="true" data-p-hidden-focusable="true" data-pc-section="lastfocusableelement"></span></div></div>"""
     }
 }
 
-String renderBottomAccordionsHtml(Map<String, String> metricOptions, List<String> availableDates, Map liveMetrics, List<String> fileList, Map preloadedViews = null) {
-    String apiClearPath = "/apps/api/${app.id}/api/clear?access_token=${state.accessToken}"
-    String apiUploadPath = "/apps/api/${app.id}/api/uploadMetricFile?access_token=${state.accessToken}"
-    String apiImportEventsPath = "/apps/api/${app.id}/api/importHistoricalEvents?access_token=${state.accessToken}"
-    String apiFilePath = "/apps/api/${app.id}/api/file?access_token=${state.accessToken}"
-    String apiLivePath = "/apps/api/${app.id}/api/live?access_token=${state.accessToken}"
-    String apiListViewsPath = "/apps/api/${app.id}/api/views/list?access_token=${state.accessToken}"
-    String apiSaveViewPath = "/apps/api/${app.id}/api/views/save?access_token=${state.accessToken}"
-    String apiDeleteViewPath = "/apps/api/${app.id}/api/views/delete?access_token=${state.accessToken}"
-
-    Boolean collectionDisabled = isAppDisabled()
-    String appIdStr = app.id.toString()
-    Map savedViews = (preloadedViews != null) ? preloadedViews : (getChildViewsSummaryMap(false) ?: [:])
-    List<String> pendingLines = getBufferedLinesForToday()
-
-    String liveMetricsJson = groovy.json.JsonOutput.toJson(liveMetrics).replace("</script>", "<\\/script>")
-    String metricOptionsJson = groovy.json.JsonOutput.toJson(metricOptions).replace("</script>", "<\\/script>")
-    String availableDatesJson = groovy.json.JsonOutput.toJson(availableDates).replace("</script>", "<\\/script>")
-    String fileListJson = groovy.json.JsonOutput.toJson(fileList).replace("</script>", "<\\/script>")
-    String savedViewsJson = groovy.json.JsonOutput.toJson(savedViews).replace("</script>", "<\\/script>")
-    String pendingLinesJson = groovy.json.JsonOutput.toJson(pendingLines).replace("</script>", "<\\/script>")
-
-    StringBuilder sb = new StringBuilder(16384)
-
-    // 1. Sub App Management Card
-    sb.append(renderSubAppManagementAccordionHtml(savedViews ? savedViews.size() : 0))
-
-    // 2. Cached Live Values, File Management, and Confirmation Modal HTML
-    sb.append(getStaticBottomAccordionsAndModalHtml())
-
-    sb.append("<script>(function(){")
-    sb.append(getSharedJsPrelude())
-    sb.append("""
-        var DashboardApp = {
-            appId: '${appIdStr}',
+String getParentDashboardBundleJs() {
+    String modeSuffix = getModeAnnotationCatalogEntries().keySet().join("_")
+    return getCachedStaticString("parentDashboardBundleJs_${modeSuffix}") {
+        StringBuilder b = new StringBuilder(32768)
+        b.append(getSharedJsPrelude())
+        b.append("\nwindow._rcMountParentDashboard_${STATIC_BUNDLE_VERSION} = function(boot) {\n")
+        b.append("if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;\n")
+        b.append("""
+        var DashboardApp = Object.assign({
+            appId: '0',
             isParentMainPage: true,
-            apiClearPath: '${apiClearPath}',
-            apiUploadPath: '${apiUploadPath}',
-            apiImportEventsPath: '${apiImportEventsPath}',
-            apiFilePath: '${apiFilePath}',
-            apiLivePath: '${apiLivePath}',
-            apiListViewsPath: '${apiListViewsPath}',
-            apiSaveViewPath: '${apiSaveViewPath}',
-            apiDeleteViewPath: '${apiDeleteViewPath}',
-            metricOptions: ${metricOptionsJson},
-            availableDates: ${availableDatesJson},
-            liveMetrics: ${liveMetricsJson},
-            fileList: ${fileListJson},
-            savedViews: ${savedViewsJson},
-            pendingLines: ${pendingLinesJson},
-            collectionDisabled: ${collectionDisabled},
+            installCommitted: false,
+            dataRevision: 1,
             loadedDataPoints: [],
             currentPreset: 'custom',
             currentFromDate: '',
@@ -3013,19 +3351,85 @@ String renderBottomAccordionsHtml(Map<String, String> metricOptions, List<String
                 this.setupVisibilityListener();
                 this.setupSyntheticProxy();
                 if (window.autoCommitHubitatAppInstall) {
-                    window.autoCommitHubitatAppInstall(this.appId);
+                    window.autoCommitHubitatAppInstall(this.appId, this.installCommitted);
                     var viewsMap = this.savedViews || {};
                     Object.keys(viewsMap).forEach(function(cid) {
-                        window.autoCommitHubitatAppInstall(cid);
+                        window.autoCommitHubitatAppInstall(cid, Boolean(viewsMap[cid] && viewsMap[cid].installCommitted));
                     });
                 }
             },
-    """)
-    sb.append(getSharedDataAndLiveJs())
-    sb.append(getParentManagementJs())
-    sb.append(getDashboardActionJs())
-    sb.append("}; window.DashboardApp = DashboardApp; DashboardApp.init(); })();</script>")
+        """)
+        b.append(getSharedDataAndLiveJs())
+        b.append(getParentManagementJs())
+        b.append(getDashboardActionJs())
+        b.append("}, boot || {});\nwindow.DashboardApp = DashboardApp;\nDashboardApp.init();\n};")
+        b.toString()
+    }
+}
 
+String renderBottomAccordionsHtml(Map<String, String> metricOptions, List<String> availableDates, Map liveMetrics, List<String> fileList, Map preloadedViews = null, Boolean viewsLoaded = true) {
+    String rawTok = (state.accessToken ?: "").toString()
+    String tokenEnc = URLEncoder.encode(rawTok, "UTF-8")
+    String apiClearPath = "/apps/api/${app.id}/api/clear?access_token=${tokenEnc}"
+    String apiUploadPath = "/apps/api/${app.id}/api/uploadMetricFile?access_token=${tokenEnc}"
+    String apiImportEventsPath = "/apps/api/${app.id}/api/importHistoricalEvents?access_token=${tokenEnc}"
+    String apiImportEventsStatusPath = "/apps/api/${app.id}/api/importHistoricalEventsStatus?access_token=${tokenEnc}"
+    String apiFilePath = "/apps/api/${app.id}/api/file?access_token=${tokenEnc}"
+    String apiFilesBatchPath = "/apps/api/${app.id}/api/filesBatch?access_token=${tokenEnc}"
+    String apiLivePath = "/apps/api/${app.id}/api/live?access_token=${tokenEnc}"
+    String apiListViewsPath = "/apps/api/${app.id}/api/views/list?access_token=${tokenEnc}"
+    String apiSaveViewPath = "/apps/api/${app.id}/api/views/save?access_token=${tokenEnc}"
+    String apiDeleteViewPath = "/apps/api/${app.id}/api/views/delete?access_token=${tokenEnc}"
+
+    Boolean collectionDisabled = isAppDisabled()
+    String appIdStr = app.id.toString()
+    String tzId = ((location.timeZone ?: TimeZone.getDefault()).ID ?: "UTC").toString().replace("'", "")
+    Map savedViews = (preloadedViews != null) ? preloadedViews : (hasCachedChildViewsSummary() ? (getChildViewsSummaryMap(false) ?: [:]) : [:])
+    Boolean initialViewsLoaded = (viewsLoaded != false)
+    List<String> pendingLines = getBufferedLinesForToday()
+    Integer dataRev = getDataRevision()
+
+    String bootJson = groovy.json.JsonOutput.toJson([
+        appId                     : appIdStr,
+        parentId                  : appIdStr,
+        hubTimeZone               : tzId,
+        isParentMainPage          : true,
+        installCommitted          : (state.installCommitted == true),
+        dataRevision              : dataRev,
+        apiClearPath              : apiClearPath,
+        apiUploadPath             : apiUploadPath,
+        apiImportEventsPath       : apiImportEventsPath,
+        apiImportEventsStatusPath : apiImportEventsStatusPath,
+        apiFilePath               : apiFilePath,
+        apiFilesBatchPath         : apiFilesBatchPath,
+        apiLivePath               : apiLivePath,
+        apiListViewsPath          : apiListViewsPath,
+        apiSaveViewPath           : apiSaveViewPath,
+        apiDeleteViewPath         : apiDeleteViewPath,
+        metricOptions             : metricOptions,
+        availableDates            : availableDates,
+        liveMetrics               : liveMetrics,
+        fileList                  : fileList,
+        savedViews                : savedViews,
+        viewsLoaded               : initialViewsLoaded,
+        pendingLines              : pendingLines,
+        collectionDisabled        : collectionDisabled
+    ]).replace("</script>", "<\\/script>")
+
+    StringBuilder sb = new StringBuilder(8192)
+    sb.append(renderSubAppManagementAccordionHtml(savedViews ? savedViews.size() : 0, initialViewsLoaded))
+    sb.append(getStaticBottomAccordionsAndModalHtml())
+
+    String mountFn = "_rcMountParentDashboard_${STATIC_BUNDLE_VERSION}"
+    if (rawTok) {
+        String modeSuffixEnc = URLEncoder.encode(getModeAnnotationCatalogEntries().keySet().join("_"), "UTF-8")
+        String jsUrl = "/apps/api/${appIdStr}/api/asset?k=parent_js&v=${STATIC_BUNDLE_VERSION}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
+        sb.append("""<script>(function(){var b=${bootJson},fn='${mountFn}',u='${jsUrl}';if(typeof window[fn]==='function'){window[fn](b);return;}var s=document.createElement('script');s.src=u;s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>""")
+    } else {
+        sb.append("<script>(function(){")
+        sb.append(getParentDashboardBundleJs())
+        sb.append("\nwindow['${mountFn}'](${bootJson});})();</script>")
+    }
     return sb.toString()
 }
 
@@ -3207,9 +3611,12 @@ var self = this, gzName = 'rc_hub_metrics_' + d + '.json.gz', rawName = 'rc_hub_
 var hasGz = self.fileList && (self.fileList.indexOf(gzName) !== -1);
 var hasRaw = self.fileList && (self.fileList.indexOf(rawName) !== -1);
 if (!hasGz && !hasRaw && !self.apiFilePath) return '';
+if (window._rcUseApiFileFallback === undefined) {
+try { window._rcUseApiFileFallback = (sessionStorage.getItem('rc_use_api_file_fallback') === '1'); } catch (eSs) { window._rcUseApiFileFallback = false; }
+}
 if (!window._rcUseApiFileFallback && (hasGz || hasRaw)) {
 var url = hasGz ? ('/local/' + gzName) : ('/local/' + rawName);
-var fetchUrl = bustCache ? (url + '?t=' + Date.now()) : url;
+var fetchUrl = bustCache ? (url + '?t=' + Date.now()) : (url + '?rev=' + encodeURIComponent(self.dataRevision || 1));
 try {
 var resp = await fetch(fetchUrl);
 var cType = (resp.headers && resp.headers.get) ? (resp.headers.get('content-type') || '').toLowerCase() : '';
@@ -3218,19 +3625,137 @@ var text = url.endsWith('.gz') ? await new Response(resp.body.pipeThrough(new De
 if (text && !self.isHtmlResponseText(text)) return text;
 }
 window._rcUseApiFileFallback = true;
-} catch (eLocal) { window._rcUseApiFileFallback = true; }
+try { sessionStorage.setItem('rc_use_api_file_fallback', '1'); } catch (eS1) {}
+} catch (eLocal) {
+window._rcUseApiFileFallback = true;
+try { sessionStorage.setItem('rc_use_api_file_fallback', '1'); } catch (eS2) {}
+}
 }
 if (self.apiFilePath) {
 try {
 var sep = self.apiFilePath.indexOf('?') !== -1 ? '&' : '?';
-var apiResp = await fetch(self.apiFilePath + sep + 'date=' + encodeURIComponent(d) + (bustCache ? ('&_t=' + Date.now()) : ''));
-if (apiResp.ok) {
+var cacheParam = bustCache ? ('&_t=' + Date.now()) : ('&rev=' + encodeURIComponent(self.dataRevision || 1));
+var apiResp = await fetch(self.apiFilePath + sep + 'date=' + encodeURIComponent(d) + cacheParam);
+if (apiResp.ok && !apiResp.redirected) {
 var apiText = await apiResp.text();
 if (apiText && !self.isHtmlResponseText(apiText)) return apiText;
 }
 } catch (eApi) {}
 }
 return '';
+},
+fetchBatchDateMetrics: async function(datesArr, rawOutMap) {
+var self = this;
+if (!self.apiFilesBatchPath || !Array.isArray(datesArr) || datesArr.length === 0) return false;
+try {
+var sep = self.apiFilesBatchPath.indexOf('?') !== -1 ? '&' : '?';
+var batchUrl = self.apiFilesBatchPath + sep + 'dates=' + encodeURIComponent(datesArr.join(',')) + '&rev=' + encodeURIComponent(self.dataRevision || 1);
+var resp = await fetch(batchUrl);
+if (!resp.ok || resp.redirected) return false;
+var rawTxt = await resp.text();
+if (!rawTxt || self.isHtmlResponseText(rawTxt)) return false;
+var payload = JSON.parse(rawTxt);
+if (!payload || !payload.success || !payload.files || typeof payload.files !== 'object') return false;
+if (payload.rev) self.dataRevision = payload.rev;
+var appNs = 'met_' + String(self.parentId || self.appId || '0') + '_r', revPrefix = appNs + String(self.dataRevision || 1) + '_', pk = self.getAllowedParseKeys(), fCachePrefix = revPrefix + pk.sig + '_';
+window._rcDateRawCache = window._rcDateRawCache || {};
+window._rcDateFileCache = window._rcDateFileCache || {};
+for (var i = 0; i < datesArr.length; i++) {
+var d = datesArr[i];
+var fTxt = typeof payload.files[d] === 'string' ? payload.files[d] : '';
+window._rcDateRawCache[revPrefix + d] = fTxt;
+window._rcDateFileCache[fCachePrefix + d] = fTxt ? self.parseMetricContent(fTxt) : [];
+if (rawOutMap) rawOutMap[revPrefix + d] = fTxt;
+}
+return true;
+} catch (eBatch) {
+return false;
+}
+},
+_idbOpen: function() {
+if (window._rcGraphIdbPromise !== undefined) return window._rcGraphIdbPromise;
+if (typeof indexedDB === 'undefined' || !indexedDB) {
+window._rcGraphIdbPromise = Promise.resolve(null);
+return window._rcGraphIdbPromise;
+}
+window._rcGraphIdbPromise = new Promise(function(resolve) {
+var settled = false, timer = setTimeout(function() { if (!settled) { settled = true; resolve(null); } }, 450);
+try {
+var req = indexedDB.open('rc_graph_day_cache_v1', 1);
+req.onupgradeneeded = function(ev) {
+try { var db = ev.target.result; if (!db.objectStoreNames.contains('days')) db.createObjectStore('days'); } catch (eU) {}
+};
+req.onsuccess = function(ev) { if (!settled) { settled = true; clearTimeout(timer); resolve(ev.target.result || null); } };
+req.onerror = function() { if (!settled) { settled = true; clearTimeout(timer); resolve(null); } };
+req.onblocked = function() { if (!settled) { settled = true; clearTimeout(timer); resolve(null); } };
+} catch (eO) { if (!settled) { settled = true; clearTimeout(timer); resolve(null); } }
+});
+return window._rcGraphIdbPromise;
+},
+_idbGetMany: async function(keys) {
+if (!keys || keys.length === 0) return {};
+var db = await this._idbOpen();
+if (!db) return {};
+return new Promise(function(resolve) {
+var out = {}, pending = keys.length, done = false;
+function finish() { if (!done) { done = true; resolve(out); } }
+try {
+var tx = db.transaction('days', 'readonly'), st = tx.objectStore('days');
+tx.onabort = finish; tx.onerror = finish;
+for (var i = 0; i < keys.length; i++) {
+(function(k) {
+var r = st.get(k);
+r.onsuccess = function() { if (typeof r.result === 'string') out[k] = r.result; if (--pending <= 0) finish(); };
+r.onerror = function() { if (--pending <= 0) finish(); };
+})(keys[i]);
+}
+} catch (eTx) { finish(); }
+});
+},
+_idbPutMany: async function(entries, appPrefix, keepPrefix) {
+var ks = entries ? Object.keys(entries) : [];
+if (ks.length === 0) return;
+var db = await this._idbOpen();
+if (!db) return;
+try {
+var tx = db.transaction('days', 'readwrite'), st = tx.objectStore('days');
+for (var i = 0; i < ks.length; i++) st.put(entries[ks[i]], ks[i]);
+if (appPrefix && keepPrefix && !window['_rcIdbPruned_' + keepPrefix] && typeof IDBKeyRange !== 'undefined') {
+window['_rcIdbPruned_' + keepPrefix] = true;
+var rng = IDBKeyRange.bound(appPrefix, appPrefix + String.fromCharCode(65535)), curReq = st.openCursor(rng);
+curReq.onsuccess = function(ev) {
+var cur = ev.target.result;
+if (cur) {
+var ck = String(cur.key || '');
+if (ck.indexOf(keepPrefix) !== 0) { try { cur.delete(); } catch (eD) {} }
+cur.continue();
+}
+};
+}
+} catch (eW) {}
+},
+getPointProto: function() {
+if (!this._ptProto) {
+var appRef = this, p = {};
+Object.defineProperty(p, 'time', {
+get: function() { return this._t !== undefined ? this._t : (this._t = appRef.formatEpochToHubTime(this.epoch)); },
+set: function(v) { this._t = v; },
+enumerable: true,
+configurable: true
+});
+this._ptProto = p;
+}
+return this._ptProto;
+},
+getAllowedParseKeys: function() {
+if (Array.isArray(this.activeMetrics) && !this.isParentMainPage && !this.childId) {
+var m = {}, s = this.activeMetrics.slice().sort();
+for (var i = 0; i < s.length; i++) m[s[i]] = true;
+var wantAnn = (String(this.currentAnnotation || 'true') !== 'false');
+if (wantAnn) m.annotation = true;
+return { sig: 'vis:' + s.join(',') + (wantAnn ? '+a' : ''), map: m };
+}
+return { sig: 'all', map: null };
 },
 fetchLivePoint: async function() {
 var self = this;
@@ -3296,43 +3821,70 @@ normalizePoint: function(raw) {
 if (!raw) return null;
 var epoch = raw.epoch !== undefined ? Number(raw.epoch) : (raw.e !== undefined ? Number(raw.e) : 0);
 if (!epoch) return null;
-var time = raw.time || raw.t || this.formatEpochToHubTime(epoch);
-if (!time) return null;
-return {
-epoch: epoch, time: time,
-uptime: raw.uptime !== undefined ? Number(raw.uptime) : (raw.u !== undefined ? Number(raw.u) : 0),
-freeOs: raw.freeOs !== undefined ? Number(raw.freeOs) : (raw.fo !== undefined ? Number(raw.fo) : 0.0),
-cpuAvg: raw.cpuAvg !== undefined ? Number(raw.cpuAvg) : (raw.ca !== undefined ? Number(raw.ca) : 0.0),
-totalJava: raw.totalJava !== undefined ? Number(raw.totalJava) : (raw.tj !== undefined ? Number(raw.tj) : 0.0),
-freeJava: raw.freeJava !== undefined ? Number(raw.freeJava) : (raw.fj !== undefined ? Number(raw.fj) : 0.0),
-directJava: raw.directJava !== undefined ? Number(raw.directJava) : (raw.dj !== undefined ? Number(raw.dj) : 0.0),
-dbSize: raw.dbSize !== undefined ? Number(raw.dbSize) : (raw.db !== undefined ? Number(raw.db) : 0.0),
-storageSize: raw.storageSize !== undefined ? Number(raw.storageSize) : (raw.ls !== undefined ? Number(raw.ls) : 0.0),
-gatewayPing: raw.gatewayPing !== undefined ? Number(raw.gatewayPing) : (raw.gp !== undefined ? Number(raw.gp) : 0.0),
-packetLoss: raw.packetLoss !== undefined ? Number(raw.packetLoss) : (raw.pl !== undefined ? Number(raw.pl) : 0.0),
-pingJitter: raw.pingJitter !== undefined ? Number(raw.pingJitter) : (raw.pj !== undefined ? Number(raw.pj) : 0.0),
-temp: raw.temp !== undefined ? Number(raw.temp) : (raw.tp !== undefined ? Number(raw.tp) : 0.0),
-annotation: raw.annotation || raw.a || ''
-};
+var pt = Object.create(this.getPointProto());
+pt.epoch = epoch;
+if (raw.time || raw.t) pt._t = String(raw.time || raw.t);
+var allow = this._activeAllowMap || null;
+if (!allow || allow.uptime) pt.uptime = raw.uptime !== undefined ? Number(raw.uptime) : (raw.u !== undefined ? Number(raw.u) : 0);
+if (!allow || allow.freeOs) pt.freeOs = raw.freeOs !== undefined ? Number(raw.freeOs) : (raw.fo !== undefined ? Number(raw.fo) : 0.0);
+if (!allow || allow.cpuAvg) pt.cpuAvg = raw.cpuAvg !== undefined ? Number(raw.cpuAvg) : (raw.ca !== undefined ? Number(raw.ca) : 0.0);
+if (!allow || allow.totalJava) pt.totalJava = raw.totalJava !== undefined ? Number(raw.totalJava) : (raw.tj !== undefined ? Number(raw.tj) : 0.0);
+if (!allow || allow.freeJava) pt.freeJava = raw.freeJava !== undefined ? Number(raw.freeJava) : (raw.fj !== undefined ? Number(raw.fj) : 0.0);
+if (!allow || allow.directJava) pt.directJava = raw.directJava !== undefined ? Number(raw.directJava) : (raw.dj !== undefined ? Number(raw.dj) : 0.0);
+if (!allow || allow.dbSize) pt.dbSize = raw.dbSize !== undefined ? Number(raw.dbSize) : (raw.db !== undefined ? Number(raw.db) : 0.0);
+if (!allow || allow.storageSize) pt.storageSize = raw.storageSize !== undefined ? Number(raw.storageSize) : (raw.ls !== undefined ? Number(raw.ls) : 0.0);
+if (!allow || allow.gatewayPing) pt.gatewayPing = raw.gatewayPing !== undefined ? Number(raw.gatewayPing) : (raw.gp !== undefined ? Number(raw.gp) : 0.0);
+if (!allow || allow.packetLoss) pt.packetLoss = raw.packetLoss !== undefined ? Number(raw.packetLoss) : (raw.pl !== undefined ? Number(raw.pl) : 0.0);
+if (!allow || allow.pingJitter) pt.pingJitter = raw.pingJitter !== undefined ? Number(raw.pingJitter) : (raw.pj !== undefined ? Number(raw.pj) : 0.0);
+if (!allow || allow.temp) pt.temp = raw.temp !== undefined ? Number(raw.temp) : (raw.tp !== undefined ? Number(raw.tp) : 0.0);
+if (!allow || allow.annotation) pt.annotation = raw.annotation || raw.a || '';
+return pt;
 },
 parseColumnarMetricObj: function(obj) {
 if (!obj || obj.v !== 2 || !Array.isArray(obj.e)) return [];
 var n = obj.e.length; if (n === 0) return [];
-var result = new Array(n), eArr = obj.e, uArr = obj.u, foArr = obj.fo, caArr = obj.ca, tjArr = obj.tj, fjArr = obj.fj, djArr = obj.dj, dbArr = obj.db, lsArr = obj.ls, gpArr = obj.gp, plArr = obj.pl, pjArr = obj.pj, tpArr = obj.tp, annMap = obj.a || null;
+var allow = this._activeAllowMap || null, proto = this.getPointProto();
+var result = new Array(n), eArr = obj.e;
+var uArr = (!allow || allow.uptime) ? obj.u : null;
+var foArr = (!allow || allow.freeOs) ? obj.fo : null;
+var caArr = (!allow || allow.cpuAvg) ? obj.ca : null;
+var tjArr = (!allow || allow.totalJava) ? obj.tj : null;
+var fjArr = (!allow || allow.freeJava) ? obj.fj : null;
+var djArr = (!allow || allow.directJava) ? obj.dj : null;
+var dbArr = (!allow || allow.dbSize) ? obj.db : null;
+var lsArr = (!allow || allow.storageSize) ? obj.ls : null;
+var gpArr = (!allow || allow.gatewayPing) ? obj.gp : null;
+var plArr = (!allow || allow.packetLoss) ? obj.pl : null;
+var pjArr = (!allow || allow.pingJitter) ? obj.pj : null;
+var tpArr = (!allow || allow.temp) ? obj.tp : null;
+var annMap = ((!allow || allow.annotation) && obj.a) ? obj.a : null;
 var curE = 0, curU = 0, curFo = 0, curCa = 0, curTj = 0, curFj = 0, curDj = 0, curDb = 0, curLs = 0, curGp = 0, curPl = 0, curPj = 0, curTp = 0;
 for (var i = 0; i < n; i++) {
 curE += (eArr[i] || 0);
-if (uArr) curU += (uArr[i] || 0); if (foArr) curFo += (foArr[i] || 0); if (caArr) curCa += (caArr[i] || 0);
-if (tjArr) curTj += (tjArr[i] || 0); if (fjArr) curFj += (fjArr[i] || 0); if (djArr) curDj += (djArr[i] || 0);
-if (dbArr) curDb += (dbArr[i] || 0); if (lsArr) curLs += (lsArr[i] || 0); if (gpArr) curGp += (gpArr[i] || 0);
-if (plArr) curPl += (plArr[i] || 0); if (pjArr) curPj += (pjArr[i] || 0); if (tpArr) curTp += (tpArr[i] || 0);
-result[i] = { epoch: curE, time: this.formatEpochToHubTime(curE), uptime: curU, freeOs: curFo / 100, cpuAvg: curCa / 100, totalJava: curTj / 100, freeJava: curFj / 100, directJava: curDj / 100, dbSize: curDb / 100, storageSize: curLs / 100, gatewayPing: curGp / 100, packetLoss: curPl / 10, pingJitter: curPj / 100, temp: curTp / 10, annotation: (annMap && annMap[i] !== undefined) ? String(annMap[i]) : '' };
+var pt = Object.create(proto);
+pt.epoch = curE;
+if (uArr) { curU += (uArr[i] || 0); pt.uptime = curU; } else if (!allow) pt.uptime = 0;
+if (foArr) { curFo += (foArr[i] || 0); pt.freeOs = curFo / 100; } else if (!allow) pt.freeOs = 0;
+if (caArr) { curCa += (caArr[i] || 0); pt.cpuAvg = curCa / 100; } else if (!allow) pt.cpuAvg = 0;
+if (tjArr) { curTj += (tjArr[i] || 0); pt.totalJava = curTj / 100; } else if (!allow) pt.totalJava = 0;
+if (fjArr) { curFj += (fjArr[i] || 0); pt.freeJava = curFj / 100; } else if (!allow) pt.freeJava = 0;
+if (djArr) { curDj += (djArr[i] || 0); pt.directJava = curDj / 100; } else if (!allow) pt.directJava = 0;
+if (dbArr) { curDb += (dbArr[i] || 0); pt.dbSize = curDb / 100; } else if (!allow) pt.dbSize = 0;
+if (lsArr) { curLs += (lsArr[i] || 0); pt.storageSize = curLs / 100; } else if (!allow) pt.storageSize = 0;
+if (gpArr) { curGp += (gpArr[i] || 0); pt.gatewayPing = curGp / 100; } else if (!allow) pt.gatewayPing = 0;
+if (plArr) { curPl += (plArr[i] || 0); pt.packetLoss = curPl / 10; } else if (!allow) pt.packetLoss = 0;
+if (pjArr) { curPj += (pjArr[i] || 0); pt.pingJitter = curPj / 100; } else if (!allow) pt.pingJitter = 0;
+if (tpArr) { curTp += (tpArr[i] || 0); pt.temp = curTp / 10; } else if (!allow) pt.temp = 0;
+if (annMap && annMap[i] !== undefined) pt.annotation = String(annMap[i]); else if (!allow) pt.annotation = '';
+result[i] = pt;
 }
 return result;
 },
 parseMetricContent: function(text) {
 var self = this, trimmed = text ? text.trim() : '';
 if (!trimmed) return [];
+var pk = self.getAllowedParseKeys ? self.getAllowedParseKeys() : { sig: 'all', map: null };
+self._activeAllowMap = pk.map;
 if (trimmed.startsWith('{"v":2')) {
 try { var colObj = JSON.parse(trimmed); if (colObj && colObj.v === 2 && Array.isArray(colObj.e)) return self.parseColumnarMetricObj(colObj); } catch (eCol) {}
 }
@@ -3377,29 +3929,97 @@ self._isLoadingFiles = true;
 var fromVal = self.currentFromDate || self.availableDates[0], toVal = self.currentToDate || self.availableDates[self.availableDates.length - 1];
 var selectedDates = self.availableDates.filter(function(d) { return d >= fromVal && d <= toVal; });
 var todayStr = self.formatLocalDateStr(new Date());
+var appNs = 'met_' + String(self.parentId || self.appId || '0') + '_r', revPrefix = appNs + String(self.dataRevision || 1) + '_', pk = self.getAllowedParseKeys(), fCachePrefix = revPrefix + pk.sig + '_';
+window._rcDateRawCache = window._rcDateRawCache || {};
 window._rcDateFileCache = window._rcDateFileCache || {};
-var batchResults = new Array(selectedDates.length), nextDateIdx = 0, maxConcurrent = Math.min(8, selectedDates.length);
+var idbCandidates = [];
+for (var ic = 0; ic < selectedDates.length; ic++) {
+var cd = selectedDates[ic];
+if (cd < todayStr && window._rcDateFileCache[fCachePrefix + cd] === undefined) {
+if (window._rcDateRawCache[revPrefix + cd] !== undefined) {
+var ramTxt = window._rcDateRawCache[revPrefix + cd];
+window._rcDateFileCache[fCachePrefix + cd] = ramTxt ? self.parseMetricContent(ramTxt) : [];
+} else {
+idbCandidates.push(revPrefix + cd);
+}
+}
+}
+if (idbCandidates.length > 0) {
+var idbHits = await self._idbGetMany(idbCandidates);
+for (var ih = 0; ih < idbCandidates.length; ih++) {
+var hk = idbCandidates[ih];
+if (idbHits[hk] !== undefined) {
+var hd = hk.slice(revPrefix.length), ht = idbHits[hk];
+window._rcDateRawCache[hk] = ht;
+window._rcDateFileCache[fCachePrefix + hd] = ht ? self.parseMetricContent(ht) : [];
+}
+}
+}
+var newIdbEntries = {};
 async function fetchSingleDate(d) {
-var isToday = (d === todayStr);
-if (!isToday && window._rcDateFileCache[d]) return window._rcDateFileCache[d];
+var isToday = (d === todayStr), fKey = fCachePrefix + d;
+if (!isToday && window._rcDateFileCache[fKey] !== undefined) return window._rcDateFileCache[fKey];
 var text = await self.fetchDateMetricText(d, isToday);
 if (text) {
 var parsed = self.parseMetricContent(text);
-if (!isToday && parsed.length > 0) window._rcDateFileCache[d] = parsed;
+if (!isToday) {
+var nextFp = appNs + String(self.dataRevision || 1) + '_' + pk.sig + '_' + d, nextRk = appNs + String(self.dataRevision || 1) + '_' + d;
+window._rcDateRawCache[nextRk] = text;
+window._rcDateFileCache[nextFp] = parsed;
+if (d < todayStr) newIdbEntries[nextRk] = text;
+}
 return parsed;
+}
+if (!isToday) {
+window._rcDateRawCache[revPrefix + d] = '';
+window._rcDateFileCache[fKey] = [];
+if (d < todayStr) newIdbEntries[revPrefix + d] = '';
 }
 return [];
 }
+var uncachedPast = selectedDates.filter(function(d) { return d !== todayStr && window._rcDateFileCache[fCachePrefix + d] === undefined; });
+if (self.apiFilesBatchPath && uncachedPast.length >= 2) {
+var chunks = [];
+for (var cStart = 0; cStart < uncachedPast.length; cStart += 45) {
+chunks.push(uncachedPast.slice(cStart, cStart + 45));
+}
+var chunkIdx = 0;
+var chunkConcurrency = Math.min(3, chunks.length);
+var chunkWorkers = [];
+for (var cw = 0; cw < chunkConcurrency; cw++) {
+chunkWorkers.push((async function() {
+while (chunkIdx < chunks.length) {
+var myChunk = chunks[chunkIdx++];
+await self.fetchBatchDateMetrics(myChunk, newIdbEntries);
+}
+})());
+}
+if (selectedDates.indexOf(todayStr) !== -1) {
+chunkWorkers.push(fetchSingleDate(todayStr));
+}
+await Promise.all(chunkWorkers);
+}
+fCachePrefix = appNs + String(self.dataRevision || 1) + '_' + pk.sig + '_';
+revPrefix = appNs + String(self.dataRevision || 1) + '_';
+var batchResults = new Array(selectedDates.length), nextDateIdx = 0, maxConcurrent = Math.min(8, selectedDates.length);
 var workers = [];
 for (var w = 0; w < maxConcurrent; w++) {
 workers.push((async function() {
 while (nextDateIdx < selectedDates.length) {
 var idx = nextDateIdx++;
-batchResults[idx] = await fetchSingleDate(selectedDates[idx]);
+var dt = selectedDates[idx];
+if (dt !== todayStr && window._rcDateFileCache[fCachePrefix + dt] !== undefined) {
+batchResults[idx] = window._rcDateFileCache[fCachePrefix + dt];
+} else {
+batchResults[idx] = await fetchSingleDate(dt);
+}
 }
 })());
 }
 await Promise.all(workers);
+if (Object.keys(newIdbEntries).length > 0) {
+self._idbPutMany(newIdbEntries, appNs, revPrefix);
+}
 var combined = [];
 for (var b = 0; b < batchResults.length; b++) combined = combined.concat(batchResults[b]);
 if (selectedDates.indexOf(todayStr) !== -1 && Array.isArray(self.pendingLines) && self.pendingLines.length > 0) {
@@ -3407,12 +4027,12 @@ var pendingParsed = self.parseMetricContent(self.pendingLines.join('\\n'));
 for (var pIdx = 0; pIdx < pendingParsed.length; pIdx++) {
 var pPt = pendingParsed[pIdx], dup = false;
 for (var cIdx = Math.max(0, combined.length - 25); cIdx < combined.length; cIdx++) {
-if (combined[cIdx].epoch === pPt.epoch || combined[cIdx].time === pPt.time) { dup = true; break; }
+if (combined[cIdx].epoch === pPt.epoch || (combined[cIdx]._t && pPt._t && combined[cIdx]._t === pPt._t)) { dup = true; break; }
 }
 if (!dup) combined.push(pPt);
 }
 }
-self.loadedDataPoints = combined.filter(function(item) { return item && Number(item.epoch) > 0 && item.time; }).sort(function(a, b) { return (a.epoch || 0) - (b.epoch || 0); });
+self.loadedDataPoints = combined.filter(function(item) { return item && Number(item.epoch) > 0; }).sort(function(a, b) { return (a.epoch || 0) - (b.epoch || 0); });
 if (self.loadedDataPoints.length > 0 && self.liveMetrics && self.liveMetrics.lastRead === '--') {
 var latestPt = self.loadedDataPoints[self.loadedDataPoints.length - 1];
 self.liveMetrics.lastRead = latestPt.time || '--';
@@ -3519,15 +4139,21 @@ iconClass: isError ? 'fa-circle-exclamation' : 'fa-circle-info'
 renderSubAppList: function() {
 var self = this, container = document.getElementById('subAppListContainer');
 if (!container) return;
+var kpiCountEl = document.getElementById('kpiSubAppCount');
+var totalCountEl = document.getElementById('subAppTotalCount');
+if (self.viewsLoaded === false) {
+if (kpiCountEl) kpiCountEl.textContent = '--';
+if (totalCountEl) totalCountEl.textContent = 'Loading...';
+container.innerHTML = '<div class="surface-ground border-1 surface-border border-round-lg p-3 text-center text-600 text-sm flex align-items-center justify-content-center gap-2"><i class="fa-regular fa-arrows-rotate rc-icon-spin"></i><span>Loading Graph Views...</span></div>';
+return;
+}
 var viewsMap = self.savedViews || {};
 var ids = Object.keys(viewsMap).sort(function(a, b) {
 var la = String((viewsMap[a] && viewsMap[a].label) || ('Graph View #' + a));
 var lb = String((viewsMap[b] && viewsMap[b].label) || ('Graph View #' + b));
 return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
 });
-var kpiCountEl = document.getElementById('kpiSubAppCount');
 if (kpiCountEl) kpiCountEl.textContent = String(ids.length);
-var totalCountEl = document.getElementById('subAppTotalCount');
 if (totalCountEl) totalCountEl.textContent = ids.length + ' total';
 if (ids.length === 0) {
 container.innerHTML = '<div class="surface-ground border-1 surface-border border-round-lg p-3 text-center text-600 text-sm">No Graph Views created yet. Enter a name below and click Save to create one.</div>';
@@ -3569,11 +4195,19 @@ enabledAnns.push(customAnnLbl || defAnnLbl);
 annStr = enabledAnns.length > 0 ? enabledAnns.join(', ') : 'None';
 }
 var configUrl = '/installedapp/configure/' + encodeURIComponent(childId);
-html += '<div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-chart-line text-xl"></i></div><div class="flex-1 min-w-0"><a href="' + configUrl + '" class="font-semibold text-900 text-base no-underline hover:underline">' + escapeHtml(label) + '</a><div class="flex flex-wrap gap-1 mt-2">' +
+html += '<div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3 cursor-pointer subapp-card-row" data-href="' + configUrl + '"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-chart-line text-xl"></i></div><div class="flex-1 min-w-0"><a href="' + configUrl + '" class="font-semibold text-900 text-base no-underline hover:underline">' + escapeHtml(label) + '</a><div class="flex flex-wrap gap-1 mt-2">' +
 '<span class="' + tagCls + '">' + escapeHtml(dateRangeStr) + '</span><span class="' + tagCls + '">' + escapeHtml(granStr) + '</span><span class="' + tagCls + '">' + escapeHtml(layoutStr) + '</span><span class="' + tagCls + '">' + escapeHtml(heightStr) + '</span><span class="' + tagCls + '">' + escapeHtml(yScaleStr) + '</span><span class="' + tagCls + '">' + escapeHtml(themeStr) + '</span><span class="' + tagCls + '">' + escapeHtml(titlesStr) + '</span><span class="' + tagCls + '">' + escapeHtml(statsStr) + '</span><span class="' + tagCls + '">' + escapeHtml(syncScrubStr) + '</span><span class="' + tagCls + '">' + escapeHtml(zoomStr) + '</span></div>' +
-'<div class="text-sm text-600 line-height-3 mt-1"><strong class="text-900 font-semibold">Visible Graphs:</strong> ' + escapeHtml(metricNames) + '</div><div class="text-sm text-600 line-height-3 mt-1"><strong class="text-900 font-semibold">Event Annotations:</strong> ' + escapeHtml(annStr) + '</div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><a href="' + configUrl + '" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 no-underline"><span class="p-button-icon p-button-icon-left fa-regular fa-arrow-up-right-from-square"></span><span class="p-button-label">Open</span></a><button type="button" class="p-button p-component reliability-action-button p-button-rounded p-button-danger px-3 white-space-nowrap flex-shrink-0 btn-delete-subapp" data-id="' + escapeHtml(childId) + '" data-label="' + escapeHtml(label) + '"><span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Delete</span></button></div></div>';
+'<div class="text-sm text-600 line-height-3 mt-1"><strong class="text-900 font-semibold">Visible Graphs:</strong> ' + escapeHtml(metricNames) + '</div><div class="text-sm text-600 line-height-3 mt-1"><strong class="text-900 font-semibold">Event Annotations:</strong> ' + escapeHtml(annStr) + '</div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button type="button" class="p-button p-component reliability-action-button p-button-rounded p-button-danger px-3 white-space-nowrap flex-shrink-0 btn-delete-subapp" data-id="' + escapeHtml(childId) + '" data-label="' + escapeHtml(label) + '"><span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Delete</span></button></div></div>';
 });
 container.innerHTML = html;
+container.querySelectorAll('.subapp-card-row').forEach(function(card) {
+card.addEventListener('click', function(e) {
+if (e.target && e.target.closest && e.target.closest('a, button')) return;
+if (window.getSelection && String(window.getSelection()).length > 0) return;
+var href = card.getAttribute('data-href');
+if (href) window.location.href = href;
+});
+});
 container.querySelectorAll('.btn-delete-subapp').forEach(function(btn) {
 btn.addEventListener('click', function(e) {
 if (e) { e.preventDefault(); e.stopPropagation(); }
@@ -3603,18 +4237,37 @@ var resp = await fetch(self.apiListViewsPath + sep + 't=' + Date.now());
 if (resp.ok) {
 var data = await resp.json();
 if (data && data.success && data.savedViews) {
-if (JSON.stringify(self.savedViews || {}) !== JSON.stringify(data.savedViews || {})) {
+var wasUnloaded = (self.viewsLoaded === false);
+var viewsChanged = JSON.stringify(self.savedViews || {}) !== JSON.stringify(data.savedViews || {});
+self.viewsLoaded = true;
+if (wasUnloaded || viewsChanged) {
 self.savedViews = data.savedViews;
 self.renderSubAppList();
+if (window.autoCommitHubitatAppInstall) {
+Object.keys(self.savedViews || {}).forEach(function(cid) {
+window.autoCommitHubitatAppInstall(cid, Boolean(self.savedViews[cid] && self.savedViews[cid].installCommitted));
+});
 }
 }
+} else if (self.viewsLoaded === false) {
+self.viewsLoaded = true;
+self.renderSubAppList();
 }
-} catch (err) {} finally { self._isRefreshingViews = false; }
+} else if (self.viewsLoaded === false) {
+self.viewsLoaded = true;
+self.renderSubAppList();
+}
+} catch (err) {
+if (self.viewsLoaded === false) {
+self.viewsLoaded = true;
+self.renderSubAppList();
+}
+} finally { self._isRefreshingViews = false; }
 },
 setupSubAppManagement: function() {
 var self = this;
 self.renderSubAppList();
-setTimeout(function() { self.lazyRefreshSubAppList(); }, 100);
+setTimeout(function() { self.lazyRefreshSubAppList(); }, self.viewsLoaded === false ? 0 : 100);
 window.addEventListener('pageshow', function() { setTimeout(function() { self.lazyRefreshSubAppList(); }, 50); });
 document.addEventListener('visibilitychange', function() { if (!document.hidden) self.lazyRefreshSubAppList(); });
 var nameInput = document.getElementById('newSubAppNameInput'), saveBtn = document.getElementById('saveNewSubAppBtn'), saveOpenBtn = document.getElementById('saveAndOpenNewSubAppBtn');
@@ -3891,24 +4544,47 @@ reader.onload = function(evt) { self.processImportedPoints(self.parseCsvMetricFi
 reader.readAsText(file);
 });
 }
-var importRetroBtn = document.getElementById('importRetroEventsBtn'), importRetroLabel = document.getElementById('importRetroEventsBtnLabel'), importRetroErr = document.getElementById('importRetroEventsError');
-if (importRetroBtn) {
+var importRetroBtn = document.getElementById('importRetroEventsBtn'), importRetroIcon = document.getElementById('importRetroEventsBtnIcon'), importRetroLabel = document.getElementById('importRetroEventsBtnLabel'), importRetroErr = document.getElementById('importRetroEventsError');
+if (importRetroBtn && self.apiImportEventsPath) {
 importRetroBtn.addEventListener('click', async function(e) {
 if (e) { e.preventDefault(); e.stopPropagation(); }
 importRetroBtn.disabled = true;
 if (importRetroErr) { importRetroErr.style.display = 'none'; importRetroErr.textContent = ''; }
-if (importRetroLabel) importRetroLabel.textContent = 'Importing...'; else importRetroBtn.textContent = 'Importing...';
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-arrows-rotate rc-icon-spin';
+(importRetroLabel || importRetroBtn).textContent = 'Starting backfill...';
+var pollStopped = false, pollBusy = false, pollTimer = null;
+if (self.apiImportEventsStatusPath) {
+pollTimer = setInterval(async function() {
+if (pollStopped || pollBusy) return;
+pollBusy = true;
+try {
+var sep = self.apiImportEventsStatusPath.indexOf('?') !== -1 ? '&' : '?';
+var sr = await fetch(self.apiImportEventsStatusPath + sep + 't=' + Date.now());
+if (!pollStopped && sr.ok) {
+var st = await sr.json();
+if (!pollStopped && st && st.success && st.running && st.message) {
+(importRetroLabel || importRetroBtn).textContent = String(st.message);
+}
+}
+} catch (ep) {} finally {
+pollBusy = false;
+}
+}, 300);
+}
 try {
 var resp = await fetch(self.apiImportEventsPath, { method: 'POST' });
 var rawText = await resp.text(), data = null;
+pollStopped = true;
+if (pollTimer) clearInterval(pollTimer);
 try { data = rawText ? JSON.parse(rawText) : null; } catch (eJson) {}
 if (resp.ok && data && data.success) {
-var count = Number(data.importedCount || 0), pendingByDate = data.clientPendingByDate || {}, pendingDates = Object.keys(pendingByDate);
+var count = Number(data.importedCount || 0), daysUpdated = Number(data.daysUpdated || 0), pendingByDate = data.clientPendingByDate || {}, pendingDates = Object.keys(pendingByDate).sort();
 if (pendingDates.length > 0) {
 var fwRegex = /^\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?\$/;
 for (var dIdx = 0; dIdx < pendingDates.length; dIdx++) {
 var dk = pendingDates[dIdx], dayEvs = pendingByDate[dk] || [];
 if (dayEvs.length === 0) continue;
+(importRetroLabel || importRetroBtn).textContent = 'Merging day ' + (dIdx + 1) + '/' + pendingDates.length + ' (' + count + ' added)...';
 var fText = await self.fetchDateMetricText(dk, true);
 var existingPts = fText ? self.parseMetricContent(fText) : [];
 if (!existingPts || existingPts.length === 0) continue;
@@ -3945,23 +4621,46 @@ dayModified = true; count++;
 }
 }
 if (dayModified) {
+(importRetroLabel || importRetroBtn).textContent = 'Saving day ' + (dIdx + 1) + '/' + pendingDates.length + ' (' + count + ' added)...';
 var fileContent = existingPts.map(function(item) { return JSON.stringify(self.buildSparsePointObj(item)); }).join('\\n') + '\\n';
-await fetch(self.apiUploadPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'rc_hub_metrics_' + dk + '.json', content: fileContent }) });
+var upResp = await fetch(self.apiUploadPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'rc_hub_metrics_' + dk + '.json', content: fileContent }) });
+if (upResp && upResp.ok) daysUpdated++;
 }
 }
 }
-var msg = '✓ Imported ' + count + ' new event' + (count === 1 ? '' : 's');
-if (importRetroLabel) importRetroLabel.textContent = msg; else importRetroBtn.textContent = msg;
 self.loadedDataPoints = [];
+window._rcDateFileCache = {};
+if (data.dataRevision) self.dataRevision = Number(data.dataRevision) || ((self.dataRevision || 1) + 1);
+else if (daysUpdated > 0) self.dataRevision = (Number(self.dataRevision) || 1) + 1;
+var kw = document.getElementById('headerWeeklyStorageVal');
+if (kw && data.weeklyStorage) kw.textContent = String(data.weeklyStorage);
+var countFmt = self.formatNumber ? self.formatNumber(count) : String(count);
+if (data.noMetricFiles && (!self.availableDates || self.availableDates.length === 0)) {
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-circle-info';
+(importRetroLabel || importRetroBtn).textContent = 'No metric files yet';
 } else {
-var errDetail = (data && data.error) ? data.error : ('HTTP ' + resp.status + (rawText ? ': ' + rawText.substring(0, 200) : ''));
-if (importRetroLabel) importRetroLabel.textContent = 'Import failed'; else importRetroBtn.textContent = 'Import failed';
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-check';
+(importRetroLabel || importRetroBtn).textContent = count > 0
+? ('✓ Backfilled ' + countFmt + ' ' + (count === 1 ? 'event' : 'events') + ' (' + daysUpdated + ' ' + (daysUpdated === 1 ? 'day' : 'days') + ')')
+: '✓ Up to date (0 events added)';
+}
+} else {
+var errDetail = (data && data.error) ? data.error : ('HTTP ' + resp.status);
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-triangle-exclamation';
+(importRetroLabel || importRetroBtn).textContent = 'Backfill failed';
 if (importRetroErr) { importRetroErr.textContent = 'Error: ' + errDetail; importRetroErr.style.display = 'block'; }
 }
 } catch (err) {
-if (importRetroLabel) importRetroLabel.textContent = 'Import failed'; else importRetroBtn.textContent = 'Import failed';
+pollStopped = true;
+if (pollTimer) clearInterval(pollTimer);
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-triangle-exclamation';
+(importRetroLabel || importRetroBtn).textContent = 'Backfill failed';
 if (importRetroErr) { importRetroErr.textContent = 'Error: ' + (err && err.message ? err.message : String(err)); importRetroErr.style.display = 'block'; }
-} finally { importRetroBtn.disabled = false; }
+} finally {
+pollStopped = true;
+if (pollTimer) clearInterval(pollTimer);
+importRetroBtn.disabled = false;
+}
 });
 }
 var clearBtn = document.getElementById('clearDataBtn');
