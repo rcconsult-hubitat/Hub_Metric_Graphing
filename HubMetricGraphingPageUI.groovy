@@ -1,0 +1,1179 @@
+library(
+    name: "HubMetricGraphingPageUI",
+    namespace: "rcHubMetricGraph",
+    author: "Rasmus Christiansen",
+    category: "Utility",
+    description: "Main Dashboard Page, Metric Collection Config Page, View Management JS, and Dashboard Actions JS for Hub Metric Graphing."
+)
+
+Map mainPage(Map params = null) {
+    debugLog("mainPage loaded.")
+    Boolean oauthActive = true
+    if (!state.accessToken) {
+        try {
+            createAccessToken()
+            debugLog("OAuth access token generated successfully.")
+        } catch (Exception e) {
+            oauthActive = false
+            debugLog("Failed to generate OAuth token: ${e.message}")
+        }
+    }
+    ensureInitialInstallAndDefaultChild()
+
+    List<String> fileList = []
+    try {
+        fileList = getActualHubFiles()
+    } catch (Exception e) {
+        debugLog("mainPage: getActualHubFiles error: ${e.message}")
+    }
+
+    List<String> availableDates = []
+    try {
+        availableDates = getStoredDates(false, fileList)
+    } catch (Exception e) {
+        debugLog("mainPage: getStoredDates error: ${e.message}")
+    }
+    if (!state.weeklyStorageCalculatedOnce) {
+        try {
+            recalculateWeeklyStorageKb()
+        } catch (Exception e) {
+            debugLog("mainPage: recalculateWeeklyStorageKb error: ${e.message}")
+        }
+    }
+
+    Map liveMetrics = [
+        freeOs: 0.0, cpuAvg: 0.0, totalJava: 0.0, freeJava: 0.0,
+        directJava: 0.0, dbSize: 0.0, storageSize: 0.0, gatewayPing: 0.0,
+        packetLoss: 0.0, pingJitter: 0.0, uptime: 0, temp: 0.0, annotation: "", epoch: 0L, lastRead: "--"
+    ]
+    try {
+        liveMetrics = fetchCurrentMetricValues()
+    } catch (Exception e) {
+        debugLog("mainPage: fetchCurrentMetricValues error: ${e.message}")
+    }
+
+    Map<String, String> metricOptions = buildActiveMetricOptions()
+    Boolean viewsPreloaded = hasCachedChildViewsSummary()
+    Map savedViews = viewsPreloaded ? (getChildViewsSummaryMap(false) ?: [:]) : [:]
+
+    Boolean paused = (settings?.enableCollection == false || isAppDisabled())
+
+    dynamicPage(name: "mainPage", title: "", install: true, uninstall: true) {
+        section {
+            StringBuilder topHtml = new StringBuilder(16384)
+            topHtml.append(renderAppHeaderOverview())
+            if (!oauthActive) {
+                topHtml.append(stripLibraryMarkers("""
+                    <div class="reliability-center w-full"><div class="surface-card border-1 surface-border border-round-lg p-3 mb-3 flex align-items-center gap-3">
+                        <span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning" aria-hidden="true"><i class="fa-regular fa-triangle-exclamation text-xl"></i></span>
+                        <div class="text-sm line-height-3"><strong>OAuth Setup Required:</strong> To enable the standalone fullscreen and SVG views, go to <em>Developer Tools &rarr; Apps Code</em>, open this app, click the <strong>OAuth</strong> button in the top toolbar, and click <strong>Update</strong>.</div>
+                    </div></div>
+                """))
+            }
+            topHtml.append(stripLibraryMarkers("""
+                <div id="appPausedBanner" class="reliability-center w-full" style="${paused ? '' : 'display:none;'}"><div class="surface-card border-1 surface-border border-round-lg p-3 mb-3 flex align-items-center gap-3">
+                    <span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning" aria-hidden="true"><i class="fa-regular fa-circle-pause text-xl"></i></span>
+                    <div class="text-sm line-height-3"><strong>Data Collection Paused:</strong> Metrics logging is currently disabled. Historical data remains viewable below.</div>
+                </div></div>
+            """))
+            topHtml.append(renderTopCollectionProxyCard(metricOptions, availableDates, liveMetrics, fileList, savedViews, viewsPreloaded))
+            paragraph topHtml.toString()
+
+            href name: "toConfigPage",
+                 title: "Metric Collection",
+                 page: "configPage",
+                 description: ""
+
+            paragraph renderBottomAccordionsHtml(metricOptions, availableDates, liveMetrics, fileList, savedViews, viewsPreloaded)
+        }
+    }
+}
+
+String getAppTopbarHtml() {
+    return getCachedStaticString("appTopbarHtml") {
+        """<div class="reliability-center w-full"><div class="rc-hub-topbar flex justify-content-end align-items-center mb-3"><div class="rc-hub-topbar-actions flex flex-wrap gap-2"><span class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0 rc-help-trigger rc-topbar-help-trigger" tabindex="0" aria-label="Overview &amp; Quick Guide" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-circle-question" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span><span class="rc-help-popup rc-topbar-help-popup surface-card border-1 surface-border border-round-lg p-3"><span class="block font-semibold text-base text-900 mb-2">Overview &amp; Quick Guide</span><span class="block text-sm text-600 line-height-3 mb-2">Monitor, record, and visualize your Hubitat hub's CPU, OS/Java memory, database size, storage, temperature, uptime, and gateway ping health directly on your hub.</span><ol class="mt-2 pt-2 pl-4 mb-0 text-sm text-900 line-height-3 border-top-1 surface-border"><li class="mb-1"><strong>Enable/Disable &amp; Configure Metrics:</strong> Click the green/red <strong>gauge icon</strong> on the first card to pause or resume metric logging, or click <strong>Configure</strong> (or the gear icon) to choose which hub metrics to record and set retention.</li><li class="mb-1"><strong>Create &amp; Customize Graphs:</strong> In <strong>Graph Management</strong>, enter a name and click <strong>Save</strong> or <strong>Save and Open Graph</strong>. Open any Graph to customize time ranges, granularity, event annotations, layouts, and copy Fullscreen or SVG dashboard URLs.</li><li class="mb-1"><strong>Monitor Live Values:</strong> Expand <strong>Live Values</strong> to inspect real-time metric readings polled directly from the hub.</li><li><strong>Backfill Events, Export &amp; Manage Files:</strong> Expand <strong>File Management</strong> (or click the top-bar folder icon) to retroactively import hub reboot/backup/mode event markers, export date ranges to JSON/CSV, import backups, or reset storage.</li></ol></span></span><a href="/hub/fileManager" target="_blank" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button app-button-link flex-shrink-0" title="Open Hubitat File Manager" aria-label="Open Hubitat File Manager" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-folder-open" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></a><button type="button" id="topGearConfigBtn" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0" title="Metric Collection Settings" aria-label="Metric Collection Settings" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-gear" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></button></div></div></div>"""
+    }
+}
+
+String renderAppHeaderOverview() {
+    return """${getSharedUi2HeadLinks()}<style class="rc-theme-style">${getCombinedParentCssBlock()}</style>${getAppTopbarHtml()}"""
+}
+
+String renderTopCollectionProxyCard(Map<String, String> metricOptions = [:], List<String> availableDates = [], Map liveMetrics = [:], List<String> fileList = [], Map savedViews = null, Boolean viewsLoaded = true) {
+    Boolean paused = (settings?.enableCollection == false || isAppDisabled())
+    Integer metricCount = metricOptions ? metricOptions.size() : 0
+    Map viewsMap = (savedViews != null) ? savedViews : (hasCachedChildViewsSummary() ? (getChildViewsSummaryMap(false) ?: [:]) : [:])
+    String subAppCountStr = (viewsLoaded == false) ? "--" : viewsMap.size().toString()
+    Integer daysCount = availableDates ? availableDates.size() : 0
+    Integer filesCount = fileList ? (fileList.count { isMetricFilename(it) } as Integer) : 0
+    String pollStr = "1 Minute"
+    String retStr = (settings?.retentionDays != null ? settings.retentionDays : 365).toString()
+    String lastReadStr = (liveMetrics?.lastRead ?: "--").toString()
+    String weeklyStorageStr = formatWeeklyStorageConsumption()
+    String collBtnStateCls = paused ? "is-disabled" : "is-enabled"
+    String collBtnTitle = paused ? "Data collection disabled - click to enable" : "Data collection enabled - click to disable"
+    String collTitle = paused ? "Collection paused" : "Metrics tracked"
+
+    return """<div class="reliability-center w-full"><div class="grid mb-1"><div class="col-12 md:col-4"><section id="dataCollectionProxyCard" class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><button type="button" id="appEnableToggleBtn" class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem rc-app-enable-btn ${collBtnStateCls}" data-enabled="${!paused}" title="${collBtnTitle}" aria-label="${collBtnTitle}"><i class="fa-regular fa-gauge-high text-xl"></i></button><div class="flex-1 min-w-0"><div class="text-2xl font-semibold">${metricCount}</div><div id="kpiCollectionStatusTitle" class="font-medium">${collTitle}</div><div class="text-sm text-600 mt-1">Polling every ${pollStr}</div></div><button type="button" id="openConfigPageBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-sliders-up"></span><span class="p-button-label">Configure</span></button></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning" aria-hidden="true"><i class="fa-regular fa-chart-line text-xl"></i></span><div><div id="kpiSubAppCount" class="text-2xl font-semibold">${subAppCountStr}</div><div class="font-medium">Graphs</div><div class="text-sm text-600 mt-1">Configured graphs &amp; dashboard URLs</div></div></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info" aria-hidden="true"><i class="fa-regular fa-calendar-days text-xl"></i></span><div><div class="text-2xl font-semibold">${daysCount}</div><div class="font-medium">Days recorded</div><div class="text-sm text-600 mt-1">${filesCount} metric log file${filesCount == 1 ? '' : 's'} stored on hub</div></div></section></div></div><div class="flex flex-wrap align-items-center gap-2 text-sm text-600 mb-3" role="status"><span>${metricCount} metrics enabled (read-only)</span><span aria-hidden="true">&middot;</span><span>Last read <span id="headerLastReadVal">${lastReadStr}</span></span><span aria-hidden="true">&middot;</span><span>Poll interval ${pollStr}</span><span aria-hidden="true">&middot;</span><span>Retention ${retStr} days; daily auto-compression enabled</span><span aria-hidden="true">&middot;</span><span>Average weekly storage consumption <span id="headerWeeklyStorageVal">${weeklyStorageStr}</span></span></div></div>"""
+}
+
+Map configPage(Map params = null) {
+    debugLog("configPage opened.")
+    if (!state.accessToken) {
+        try {
+            createAccessToken()
+        } catch (Exception ignored) {}
+    }
+    dynamicPage(name: "configPage", title: "", nextPage: "mainPage", nextText: "Done") {
+        section {
+            paragraph """<div class="rc-header-card native-config-hidden" style="display:none!important;">${renderConfigPageUi2Styles()}</div>"""
+        }
+
+        section("Collection and Retention") {
+            input "enableCollection", "bool",
+                title: "Enable Data Collection",
+                defaultValue: true,
+                width: 12
+
+            paragraph(stripLibraryMarkers("""
+                <div class="flex flex-column gap-1" style="margin-bottom: 0.85rem;">
+                    <label for="pollIntervalReadOnly" class="rc-poll-interval-label font-bold pl-2 flex align-items-center mb-1">
+                        <span>Poll Interval</span>
+                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">This is hardcoded to 1 Minute because data collection only generates 10 KB data per day.</span></span>
+                    </label>
+                    <input type="text" id="pollIntervalReadOnly" class="p-inputtext p-component p-disabled w-full border-round-3xl" value="1 Minute" disabled readonly aria-label="Poll Interval" data-pc-name="inputtext" data-pc-section="root">
+                </div>
+            """))
+
+            input "retentionDays", "number",
+                title: "Data Retention (Days: 1 to 3650)" + renderInlineRetentionValidation(),
+                range: "1..3650",
+                defaultValue: 365,
+                required: false,
+                width: 12
+        }
+
+        section("Metrics to Collect") {
+            paragraph """<div id="rcModernMetricSelector"></div>"""
+            METRIC_COLLECTION_CATALOG.each { Map m ->
+                input(
+                    name: m.setting as String,
+                    type: "bool",
+                    title: m.title as String,
+                    defaultValue: true,
+                    width: 12
+                )
+            }
+        }
+
+        section("Graphs") {
+            input "rememberChildAccordions", "bool",
+                title: "Remember expanded/collapsed accordions when opening a Graph (when disabled, all accordions start minimized except Preview)",
+                defaultValue: true,
+                width: 12
+        }
+
+        section("Security & OAuth Token") {
+            paragraph(stripLibraryMarkers("""
+                <div class="flex align-items-center justify-content-between gap-3 flex-wrap">
+                    <div class="text-base text-900 line-height-3 mb-0" style="flex:1 1 240px; color: var(--text-primary);">
+                        <span>Regenerate OAuth token if existing endpoints are compromised. All active embed URLs will stop functioning until updated.</span>
+                    </div>
+                    <div class="mgmt-btn-group">
+                        <button type="button" id="proxyRegenerateOAuthBtn" class="p-button p-component reliability-action-button p-button-rounded p-button-danger px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-key"></span><span class="p-button-label">Regenerate OAuth Token</span></button>
+                    </div>
+                </div>
+            """))
+            input "regenerateTokenBtn", "button", title: "Regenerate OAuth Token", width: 12
+        }
+
+        section("Logging") {
+            input "enableDebug", "bool",
+                title: "Enable Debug Logging (automatically turns off after 30 minutes)",
+                defaultValue: false,
+                width: 12
+        }
+    }
+}
+
+String getConfigPageCssBlock() {
+    return getCachedStaticString("configPageCssBlock") {
+        stripLibraryMarkers("""${getSharedCssBlock()}
+        ${getParentAppCssBlock()}
+        .mdl-cell:empty, .mdl-card:empty { display: none !important; margin: 0 !important; padding: 0 !important; height: 0 !important; border: none !important; }
+        .rc-header-section-wrapper, .mdl-card:has(.rc-config-section-card), .mdl-card:has(.rc-header-card), .form-horizontal { background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; min-height: unset !important; height: auto !important; width: 100% !important; max-width: 100% !important; display: block !important; box-sizing: border-box !important; overflow: visible !important; }
+        .rc-config-section-card { padding: 1.25rem !important; margin: 0 0 1rem 0 !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; overflow: visible !important; display: block !important; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; color: var(--text-primary) !important; }
+        .rc-config-section-card h3, .rc-config-section-card h4, .rc-config-section-card legend, .rc-config-section-card .section-title, .rc-config-section-card .mdl-card__title-text, .rc-config-section-card .collapse-title { display: flex !important; align-items: center !important; gap: 0.5rem !important; font-family: var(--font-family) !important; font-size: 1.25rem !important; font-weight: 700 !important; color: var(--text-color) !important; margin: 0 0 1rem 0 !important; padding: 0 !important; border-bottom: none !important; text-transform: none !important; letter-spacing: normal !important; width: 100% !important; line-height: 1.4 !important; }
+        .rc-config-section-card .mdl-cell, .rc-config-section-card [class*="mdl-cell--"], .rc-config-section-card .col-xs-12, .rc-config-section-card .col-sm-12, .rc-config-section-card .col-md-12, .rc-config-section-card .col-lg-12, .rc-config-section-card .col-xs-6, .rc-config-section-card .col-sm-6, .rc-config-section-card .col-md-6, .rc-config-section-card .col-md-4, .rc-config-section-card .col-md-8 { margin: 0 0 0.85rem 0 !important; padding: 0 !important; width: 100% !important; max-width: 100% !important; flex: 0 0 100% !important; min-height: unset !important; display: block !important; box-sizing: border-box !important; overflow: visible !important; }
+        .rc-config-section-card .mdl-cell:has(> h3), .rc-config-section-card .mdl-cell:has(> h4), .rc-config-section-card .mdl-cell:has(> legend), .rc-config-section-card .mdl-cell:has(> .section-title), .rc-config-section-card .mdl-cell:has(> .mdl-card__title-text), .rc-config-section-card .mdl-cell:has(> .collapse-title), .mdl-cell:has(> .rc-header-card) { margin: 0 !important; }
+        .rc-config-section-card .mdl-cell:has(.p-inputswitch):not(:has(#rcModernMetricSelector)) { margin: 0 0 0.5rem 0 !important; }
+        .rc-config-section-card .mdl-cell:has(#rcModernMetricSelector) { margin-bottom: 0 !important; }
+        .rc-config-section-card .mdl-cell:last-child { margin-bottom: 0 !important; }
+        .rc-config-section-card .form-group, .rc-config-section-card .mdl-textfield, .rc-config-section-card .mdl-selectfield, .rc-config-section-card .input-field, .rc-config-section-card .he-input-wrapper, .rc-config-section-card .SumoSelect { margin: 0 !important; padding: 0 !important; width: 100% !important; max-width: 100% !important; display: block !important; position: relative !important; box-sizing: border-box !important; }
+        .rc-config-section-card .mdl-textfield:after, .rc-config-section-card .mdl-textfield:before, .rc-config-section-card .mdl-selectfield:after, .rc-config-section-card .mdl-selectfield:before, .rc-config-section-card .mdl-textfield__label:after, .rc-config-section-card .mdl-selectfield__icon, .rc-config-section-card .mdl-selectfield i, .rc-config-section-card .mdl-textfield i.mdl-icon-toggle__label, .rc-config-section-card .form-group i.material-icons, .rc-config-section-card .mdl-cell i.material-icons, .rc-config-section-card .SumoSelect > .CaptionCont, .rc-config-section-card .SumoSelect > .optWrapper, .rc-config-section-card .select-wrapper span.caret { display: none !important; content: none !important; }
+        .rc-config-section-card .control-label, .rc-config-section-card label.mdl-textfield__label, .rc-config-section-card label.mdl-selectfield__label, .rc-config-section-card .rc-poll-interval-label, .rc-config-section-card .mdl-cell label:not(.mdl-switch):not(.mdl-checkbox):not(.rc-pv-switch-label), .rc-config-section-card .form-group > label:not(.mdl-switch):not(.mdl-checkbox):not(.rc-pv-switch-label), .rc-config-section-card .mdl-textfield > label:not(.mdl-switch):not(.mdl-checkbox):not(.rc-pv-switch-label) { font-family: var(--font-family) !important; font-size: 1rem !important; font-weight: 700 !important; color: var(--text-color) !important; margin: 0 0 0.35rem 0 !important; padding: 0 0 0 0.5rem !important; display: flex !important; align-items: center !important; position: static !important; top: auto !important; left: auto !important; transform: none !important; pointer-events: auto !important; width: 100% !important; line-height: 1.4 !important; }
+        .rc-config-section-card input.p-inputtext.border-round-3xl { border-radius: 1.5rem !important; }
+        .rc-config-section-card .req-ind, .rc-config-section-card .required-indicator, .rc-config-section-card span.required-indicator, .rc-config-section-card .form-group .required-indicator { display: none !important; }
+        .rc-config-section-card input[type="number"]::-webkit-outer-spin-button, .rc-config-section-card input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none !important; margin: 0 !important; display: none !important; }
+        .rc-config-section-card input[type="number"] { -moz-appearance: textfield !important; appearance: textfield !important; }
+        #rcModernMetricSelector { width: 100%; box-sizing: border-box; }
+        .rc-sensor-picker-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0.75rem; margin-bottom: 0.75rem; border-radius: 0.65rem; border: 1px solid var(--border-color); background: var(--surface-ground, rgba(128, 128, 128, 0.06)); }
+        .rc-sensor-picker-summary { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; color: var(--text-primary); }
+        .rc-sensor-picker-summary i { font-size: 0.95rem; }
+        .rc-sensor-picker-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
+        .rc-sensor-mini-btn { font-size: 0.85rem !important; padding: 0 0.85rem !important; height: 2.2rem !important; min-height: 2.2rem !important; }
+        .rc-sensor-dev-grid { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; }
+        .rc-sensor-dev-tile { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 0.5rem; padding: 0.45rem 0.75rem; min-height: 2.9rem; margin-bottom: 0; border: 1px solid var(--border-color); border-radius: 0.5rem; background-color: var(--bg-primary); cursor: pointer; user-select: none; width: 100%; box-sizing: border-box; min-width: 0; box-shadow: none !important; transition: background-color 0.15s ease, border-color 0.15s ease; }
+        .rc-sensor-dev-tile:hover { background-color: var(--surface-hover, rgba(0, 0, 0, 0.03)); }
+        [data-theme="dark"] .rc-sensor-dev-tile:hover, [data-hubitat-theme="dark"] .rc-sensor-dev-tile:hover { background-color: var(--surface-hover, rgba(255, 255, 255, 0.04)); }
+        .rc-picker-item-left { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 auto; min-width: 0; }
+        .rc-sensor-dev-name { font-size: 0.86rem; font-weight: 400; color: var(--text-primary); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }""")
+    }
+}
+
+String getConfigPageBundleJs() {
+    return getCachedStaticString("configPageBundleJs") {
+        stripLibraryMarkers("""${getSharedJsPrelude()}
+window._rcMountMetricConfig_${STATIC_BUNDLE_VERSION} = function(boot) {
+var appId = String((boot && boot.appId) || '0');
+var metricCatalog = (boot && Array.isArray(boot.metricCatalog)) ? boot.metricCatalog : [];
+if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;
+var isMutating = false;
+function findNativeMetricCheckbox(settingName) {
+return document.querySelector('input[type="checkbox"][name="settings[' + settingName + ']"]') || document.querySelector('input[type="checkbox"][name="' + settingName + '"]') || document.getElementById('settings[' + settingName + ']');
+}
+function hideNativeMetricInputs() {
+if (!Array.isArray(metricCatalog)) return;
+metricCatalog.forEach(function(item) {
+var cb = findNativeMetricCheckbox(item.setting);
+if (!cb || cb.closest('#rcModernMetricSelector')) return;
+var cell = cb.closest('.mdl-cell') || cb.closest('.form-group');
+if (cell && !cell.querySelector('#rcModernMetricSelector')) {
+cell.classList.add('native-config-hidden');
+cell.style.setProperty('display', 'none', 'important');
+}
+});
+}
+function syncMetricToNative(item) {
+var cb = findNativeMetricCheckbox(item.setting);
+if (!cb) return;
+cb.checked = Boolean(item.selected);
+try { cb.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+}
+function syncConfigTheme() {
+try {
+var checkEl = function(el) {
+if (!el) return null;
+var ht = el.getAttribute('data-hubitat-theme');
+if (ht === 'dark' || ht === 'light') return ht;
+var cls = (el.className && typeof el.className === 'string') ? el.className.toLowerCase() : '';
+if (cls.indexOf('dark') !== -1 || el.getAttribute('data-bs-theme') === 'dark') return 'dark';
+return null;
+};
+var resolved = checkEl(document.documentElement) || checkEl(document.body);
+if (!resolved) {
+try {
+if (window.parent && window.parent !== window && window.parent.document) {
+resolved = checkEl(window.parent.document.documentElement) || checkEl(window.parent.document.body);
+}
+} catch (eP) {}
+}
+if (!resolved) {
+var darkLinks = document.querySelectorAll('link[rel="stylesheet"][href*="dark"], style[id*="dark"]');
+if (darkLinks && darkLinks.length > 0) resolved = 'dark';
+}
+if (!resolved && window.localStorage) {
+var lsKeys = ['darkMode', 'theme', 'he_theme', 'hubitat_theme', 'uiMode', 'colorScheme'];
+for (var k = 0; k < lsKeys.length; k++) {
+var v = String(localStorage.getItem(lsKeys[k]) || '').toLowerCase();
+if (v === 'true' || v === 'dark' || v.indexOf('dark') !== -1) { resolved = 'dark'; break; }
+if (v === 'false' || v === 'light') { resolved = 'light'; break; }
+}
+}
+resolved = resolved || 'light';
+if (document.documentElement.getAttribute('data-theme') !== resolved) {
+document.documentElement.setAttribute('data-theme', resolved);
+}
+} catch (eTh) {}
+}
+function renderModernMetricPicker() {
+var host = document.getElementById('rcModernMetricSelector');
+if (!host || host.getAttribute('data-rendered') === 'true' || !Array.isArray(metricCatalog)) return;
+metricCatalog.forEach(function(item) {
+var cb = findNativeMetricCheckbox(item.setting);
+if (cb) item.selected = Boolean(cb.checked);
+});
+host.setAttribute('data-rendered', 'true');
+host.innerHTML =
+'<div class="rc-sensor-picker-toolbar">' +
+'<div id="rcMetricSummary" class="rc-sensor-picker-summary"></div>' +
+'<div class="rc-sensor-picker-toolbar-actions">' +
+'<button type="button" id="rcMetricSelectAllBtn" class="p-button p-component reliability-action-button p-button-rounded rc-sensor-mini-btn white-space-nowrap"><span class="p-button-label">Select All</span></button>' +
+'<button type="button" id="rcMetricClearBtn" class="p-button p-component reliability-action-button p-button-rounded rc-sensor-mini-btn white-space-nowrap"><span class="p-button-label">Clear</span></button>' +
+'</div></div>' +
+'<div id="rcMetricTileGrid" class="rc-sensor-dev-grid"></div>';
+var grid = document.getElementById('rcMetricTileGrid'), summaryEl = document.getElementById('rcMetricSummary'), selectAllBtn = document.getElementById('rcMetricSelectAllBtn'), clearBtn = document.getElementById('rcMetricClearBtn');
+var tileControllers = [];
+function refreshSummary() {
+var selCnt = metricCatalog.filter(function(m) { return m.selected; }).length;
+var totalCnt = metricCatalog.length;
+summaryEl.innerHTML = (selCnt > 0 ? '<i class="fa-regular fa-circle-check text-green-500" aria-hidden="true"></i>' : '<i class="fa-regular fa-circle-info text-600" aria-hidden="true"></i>') + '<span><strong>' + selCnt + ' / ' + totalCnt + '</strong> metrics selected</span>';
+if (selectAllBtn) {
+var allSelected = totalCnt === 0 || selCnt === totalCnt;
+selectAllBtn.disabled = allSelected;
+selectAllBtn.classList.toggle('p-disabled', allSelected);
+}
+if (clearBtn) {
+var noneSelected = selCnt === 0;
+clearBtn.disabled = noneSelected;
+clearBtn.classList.toggle('p-disabled', noneSelected);
+}
+}
+metricCatalog.forEach(function(item) {
+var isSel = Boolean(item.selected);
+var tile = document.createElement('div');
+tile.className = 'rc-sensor-dev-tile';
+tile.title = item.title;
+tile.innerHTML =
+'<div class="rc-picker-item-left">' +
+'<div class="p-inputswitch p-component p-inputswitch-fixed-width' + (isSel ? ' p-highlight' : '') + '" data-pc-name="inputswitch" data-pc-section="root" data-p-highlight="' + (isSel ? 'true' : 'false') + '" data-p-disabled="false" style="position:relative;">' +
+'<input type="checkbox" role="switch" class="p-inputswitch-input" aria-checked="' + (isSel ? 'true' : 'false') + '" data-pc-section="input"' + (isSel ? ' checked' : '') + ' aria-label="' + escapeHtml(item.title) + '">' +
+'<span class="p-inputswitch-slider" data-pc-section="slider"></span>' +
+'</div>' +
+'<i class="fa-regular ' + escapeHtml(item.icon) + ' text-600 fa-fw flex-shrink-0" aria-hidden="true"></i>' +
+'<span class="rc-sensor-dev-name">' + escapeHtml(item.title) + '</span>' +
+'</div>';
+var sw = tile.querySelector('.p-inputswitch'), cb = tile.querySelector('input');
+var tc = {
+item: item,
+el: tile,
+setSelected: function(val) {
+item.selected = Boolean(val);
+cb.checked = item.selected;
+cb.setAttribute('aria-checked', item.selected ? 'true' : 'false');
+sw.classList.toggle('p-highlight', item.selected);
+sw.setAttribute('data-p-highlight', item.selected ? 'true' : 'false');
+syncMetricToNative(item);
+}
+};
+tile.addEventListener('click', function(e) {
+if (e.target === cb) return;
+e.preventDefault();
+tc.setSelected(!item.selected);
+refreshSummary();
+});
+cb.addEventListener('change', function(e) {
+e.stopPropagation();
+tc.setSelected(Boolean(cb.checked));
+refreshSummary();
+});
+tileControllers.push(tc);
+grid.appendChild(tile);
+});
+if (selectAllBtn) selectAllBtn.addEventListener('click', function(e) { e.preventDefault(); tileControllers.forEach(function(tc) { if (!tc.item.selected) tc.setSelected(true); }); refreshSummary(); });
+if (clearBtn) clearBtn.addEventListener('click', function(e) { e.preventDefault(); tileControllers.forEach(function(tc) { if (tc.item.selected) tc.setSelected(false); }); refreshSummary(); });
+refreshSummary();
+}
+function applyUi2Styling() {
+if (isMutating) return;
+isMutating = true;
+try {
+syncConfigTheme();
+var headerCard = document.querySelector('.rc-header-card');
+if (headerCard) {
+var hdrCell = headerCard.closest('.mdl-cell');
+if (hdrCell) { hdrCell.classList.add('native-config-hidden'); hdrCell.style.setProperty('display', 'none', 'important'); }
+var parentMdlCard = headerCard.closest('.mdl-card');
+if (parentMdlCard && !parentMdlCard.classList.contains('rc-header-section-wrapper')) parentMdlCard.classList.add('rc-header-section-wrapper');
+}
+var rawHeadings = document.querySelectorAll('.page-content h3, .content h3, .mdl-card h3, .page-content h4, .content h4, .mdl-card h4, .page-content legend, .content legend, .mdl-card legend, .section-title, .mdl-card__title-text, .collapse-title, h3, h4, legend');
+var candHeadings = [];
+rawHeadings.forEach(function(h) {
+if (h.closest('.rc-header-card')) return;
+var txt = (h.textContent || '').trim();
+if (txt === 'Collection and Retention' || txt === 'Collection & Retention' || txt === 'Metrics to Collect' || txt === 'Graphs' || txt === 'Graph Views' || txt === 'Security & OAuth Token' || txt === 'Logging' || h.classList.contains('section-title') || h.classList.contains('mdl-card__title-text') || h.classList.contains('collapse-title')) {
+if (candHeadings.indexOf(h) === -1) candHeadings.push(h);
+}
+});
+var secHeadings = candHeadings.filter(function(h) { return !candHeadings.some(function(other) { return other !== h && other.contains(h); }); });
+secHeadings.forEach(function(h) {
+if (h.closest('.rc-config-section-card')) return;
+var cur = h.parentElement, bestWrapper = null, highestSingleHeadingEl = h;
+while (cur && cur !== document.body && cur.tagName !== 'FORM' && cur.tagName !== 'MAIN') {
+if (cur.querySelector('.rc-header-card')) break;
+var hCount = 0;
+for (var idx = 0; idx < secHeadings.length; idx++) { if (cur.contains(secHeadings[idx])) hCount++; }
+if (hCount > 1) break;
+highestSingleHeadingEl = cur;
+if (cur.querySelector('input, select, button, .mdl-switch')) bestWrapper = cur;
+cur = cur.parentElement;
+}
+if (bestWrapper) {
+bestWrapper.classList.add('rc-config-section-card', 'p-card', 'p-component', 'border-1', 'surface-border', 'border-round-lg', 'shadow-none', 'mb-3');
+} else if (highestSingleHeadingEl && highestSingleHeadingEl.parentElement) {
+var sharedParent = highestSingleHeadingEl.parentElement, cardWrap = document.createElement('div');
+cardWrap.className = 'rc-config-section-card p-card p-component border-1 surface-border border-round-lg shadow-none mb-3';
+sharedParent.insertBefore(cardWrap, highestSingleHeadingEl);
+var nextNode = highestSingleHeadingEl;
+while (nextNode) {
+var afterNode = nextNode.nextElementSibling;
+if (nextNode !== highestSingleHeadingEl) {
+var hasNextHeading = false;
+for (var j = 0; j < secHeadings.length; j++) { if (nextNode === secHeadings[j] || nextNode.contains(secHeadings[j])) { hasNextHeading = true; break; } }
+if (hasNextHeading || (nextNode.querySelector && (nextNode.querySelector('#Done, button[id*="Done"], input[id*="Done"]') || nextNode.id === 'Done'))) break;
+}
+cardWrap.appendChild(nextNode);
+nextNode = afterNode;
+}
+}
+});
+hideNativeMetricInputs();
+renderModernMetricPicker();
+document.querySelectorAll('.rc-config-section-card input[type="text"]:not(.p-inputtext), .rc-config-section-card input[type="number"]:not(.p-inputtext), .rc-config-section-card input[type="password"]:not(.p-inputtext), .rc-config-section-card .mdl-textfield__input:not(.p-inputtext)').forEach(function(el) {
+if (el.closest('#rcModernMetricSelector')) return;
+el.classList.remove('form-control-sm', 'mdl-textfield__input', 'form-control');
+el.classList.add('p-inputtext', 'p-component', 'w-full', 'border-round-3xl');
+el.setAttribute('data-pc-name', 'inputtext'); el.setAttribute('data-pc-section', 'root');
+if (el.value && el.value.trim() !== '') el.classList.add('p-filled');
+var wrapper = el.closest('.mdl-textfield, .form-group, .mdl-cell');
+if (wrapper) {
+wrapper.classList.remove('mdl-textfield', 'mdl-js-textfield', 'mdl-textfield--floating-label', 'is-upgraded', 'is-dirty');
+var lbl = wrapper.querySelector('label:not(.mdl-switch):not(.rc-pv-switch-label)');
+if (lbl) { lbl.classList.remove('mdl-textfield__label'); lbl.classList.add('font-bold', 'pl-2', 'mb-1', 'flex', 'align-items-center'); }
+}
+});
+if (window.initHubitatPrimeSwitches) window.initHubitatPrimeSwitches(document);
+if (window.initHubitatPrimeDropdowns) window.initHubitatPrimeDropdowns(document);
+var nativeRegenBtn = null;
+document.querySelectorAll('.rc-config-section-card button, .rc-config-section-card input[type="button"], .rc-config-section-card input[type="submit"]').forEach(function(btn) {
+if (btn.id === 'proxyRegenerateOAuthBtn' || btn.closest('#rcModernMetricSelector')) return;
+var bTxt = ((btn.getAttribute('name') || '') + ' ' + (btn.getAttribute('value') || '') + ' ' + (btn.innerText || btn.textContent || '')).toLowerCase();
+if (bTxt.indexOf('regeneratetokenbtn') !== -1 || bTxt.indexOf('regenerate oauth token') !== -1) {
+nativeRegenBtn = btn;
+var cell = btn.closest('.mdl-cell');
+if (cell && !cell.querySelector('#proxyRegenerateOAuthBtn')) { cell.classList.add('native-config-hidden'); cell.style.setProperty('display', 'none', 'important'); }
+else { btn.classList.add('native-config-hidden'); btn.style.setProperty('display', 'none', 'important'); }
+}
+});
+var proxyRegenBtn = document.getElementById('proxyRegenerateOAuthBtn');
+if (proxyRegenBtn && !proxyRegenBtn._hasRegenListener) {
+proxyRegenBtn._hasRegenListener = true;
+proxyRegenBtn.addEventListener('click', function(e) { e.preventDefault(); e.stopPropagation(); if (nativeRegenBtn) nativeRegenBtn.click(); });
+}
+} finally { isMutating = false; }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyUi2Styling);
+else applyUi2Styling();
+setTimeout(applyUi2Styling, 50); setTimeout(applyUi2Styling, 200);
+if (window.MutationObserver) {
+var rafPending = false;
+var observer = new MutationObserver(function() {
+if (!document.getElementById('rcModernMetricSelector') && !document.querySelector('.rc-header-card')) { observer.disconnect(); return; }
+if (isMutating || rafPending) return;
+rafPending = true;
+requestAnimationFrame(function() { rafPending = false; applyUi2Styling(); });
+});
+observer.observe(document.body, { childList: true, subtree: true });
+}
+};""")
+    }
+}
+
+String renderConfigPageUi2Styles() {
+    String appIdStr = app?.id ? app.id.toString() : "0"
+    String tzId = ((location.timeZone ?: TimeZone.getDefault()).ID ?: "UTC").toString().replace("'", "")
+    List<Map> metricPickerItems = METRIC_COLLECTION_CATALOG.collect { Map m ->
+        String sName = m.setting as String
+        Boolean isSel = (settings == null || settings[sName] != false)
+        [setting: sName, title: (m.title as String), icon: (m.icon as String), selected: isSel]
+    }
+    String bootJson = groovy.json.JsonOutput.toJson([
+        appId        : appIdStr,
+        hubTimeZone  : tzId,
+        metricCatalog: metricPickerItems
+    ]).replace("</script>", "<\\/script>")
+    String mountFn = "_rcMountMetricConfig_${STATIC_BUNDLE_VERSION}"
+    String rawTok = (state.accessToken ?: "").toString()
+    if (rawTok) {
+        String tokenEnc = URLEncoder.encode(rawTok, "UTF-8")
+        String cssUrl = "/apps/api/${appIdStr}/api/asset?k=config_css&v=${STATIC_BUNDLE_VERSION}&access_token=${tokenEnc}"
+        String jsUrl = "/apps/api/${appIdStr}/api/asset?k=config_js&v=${STATIC_BUNDLE_VERSION}&access_token=${tokenEnc}"
+        return """${getSharedUi2HeadLinks()}<style class="rc-critical-style">${getCriticalAntiFoucCss()}</style><link rel="stylesheet" href="${cssUrl}"><script>(function(){var b=${bootJson},fn='${mountFn}',u='${jsUrl}';if(typeof window[fn]==='function'){window[fn](b);return;}var s=document.createElement('script');s.src=u;s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>"""
+    }
+    return """${getSharedUi2HeadLinks()}<style class="rc-theme-style">${getConfigPageCssBlock()}</style><script>(function(){${getConfigPageBundleJs()}window['${mountFn}'](${bootJson});})();</script>"""
+}
+
+String renderInlineRetentionValidation() {
+    return getCachedStaticString("inlineRetentionValidation") {
+        """<script>(function(){function setupValidation(){var input=document.querySelector('input[name="settings[retentionDays]"]')||document.querySelector('input[name="retentionDays"]');var form=input?input.closest('form'):document.querySelector('form');if(!input)return;if(form)form.setAttribute('novalidate','true');input.addEventListener('invalid',function(e){e.preventDefault();});function getActionButtons(){return document.querySelectorAll('input[name*="action"], button[name*="action"], input[type="submit"], button[type="submit"], .mdl-button--primary, #Done');}function validate(){var raw=input.value.trim(),val=Number(raw),isInvalid=raw===''||isNaN(val)||!Number.isInteger(val)||val<1||val>3650,buttons=getActionButtons();if(isInvalid){input.classList.add('p-invalid');buttons.forEach(function(btn){btn.disabled=true;btn.setAttribute('disabled','disabled');btn.classList.add('p-disabled');});}else{input.classList.remove('p-invalid');buttons.forEach(function(btn){btn.disabled=false;btn.removeAttribute('disabled');btn.classList.remove('p-disabled');});}}['input','keyup','change','paste','blur'].forEach(function(evt){input.addEventListener(evt,validate);});validate();}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setupValidation);else setupValidation();})();</script>"""
+    }
+}
+
+String getParentManagementJs() {
+    return getCachedStaticString("parentManagementJs") {
+        stripLibraryMarkers("""
+setupHubitatThemeObserver: function() {
+var self = this, refreshTheme = function() { self.applyThemeAttribute('auto'); };
+if (typeof MutationObserver !== 'undefined') {
+var obs = new MutationObserver(refreshTheme);
+if (document.documentElement) obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-hubitat-theme'] });
+if (document.body) obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-hubitat-theme'] });
+}
+if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refreshTheme);
+},
+setupSyntheticProxy: function() {
+var self = this;
+function findNativeElement() {
+var all = document.querySelectorAll('a, button, input[type="submit"], input[type="button"]');
+for (var i = 0; i < all.length; i++) {
+var el = all[i];
+if (el.id === 'dataCollectionProxyCard' || el.closest('#dataCollectionProxyCard') || el.id === 'topGearConfigBtn' || el.id === 'openConfigPageBtn' || el.id === 'appEnableToggleBtn') continue;
+var txt = (el.innerText || el.textContent || el.value || '').trim();
+var href = el.getAttribute('href') || '', name = el.getAttribute('name') || '';
+if (txt === 'Metric Collection' || href.indexOf('configPage') !== -1 || name === 'toConfigPage' || name.indexOf('configPage') !== -1) return el;
+}
+return null;
+}
+function hideNativeRow() {
+var el = findNativeElement();
+if (el) {
+var cell = el.closest('.mdl-cell') || el.closest('.form-group') || el.parentElement;
+if (cell && cell !== document.body && !cell.contains(document.getElementById('dataCollectionProxyCard'))) {
+cell.classList.add('native-config-hidden'); cell.style.setProperty('display', 'none', 'important');
+} else {
+el.classList.add('native-config-hidden'); el.style.setProperty('display', 'none', 'important');
+}
+}
+}
+hideNativeRow(); setTimeout(hideNativeRow, 50);
+function openConfigPage(e) {
+if (e) { e.preventDefault(); e.stopPropagation(); }
+var target = findNativeElement();
+if (target) {
+if (typeof target.click === 'function') target.click();
+else target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+} else {
+var form = document.querySelector('form');
+if (form) {
+var hidden = document.createElement('input');
+hidden.type = 'hidden'; hidden.name = 'action_configPage'; hidden.value = 'Metric Collection';
+form.appendChild(hidden); form.submit();
+} else window.location.href = window.location.pathname + '?page=configPage';
+}
+}
+var cfgBtn = document.getElementById('openConfigPageBtn');
+if (cfgBtn) cfgBtn.addEventListener('click', openConfigPage);
+var topGearBtn = document.getElementById('topGearConfigBtn');
+if (topGearBtn) topGearBtn.addEventListener('click', openConfigPage);
+var togBtn = document.getElementById('appEnableToggleBtn');
+if (togBtn && self.apiToggleEnabledPath) {
+togBtn.addEventListener('click', async function(e) {
+if (e) { e.preventDefault(); e.stopPropagation(); }
+var curEn = togBtn.getAttribute('data-enabled') === 'true', wantEn = !curEn;
+togBtn.disabled = true;
+try {
+var r = await fetch(self.apiToggleEnabledPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: wantEn }) });
+var d = await r.json();
+if (r.ok && d && d.success) {
+var nowEn = (d.enabled === true);
+var ttl = nowEn ? 'Data collection enabled - click to disable' : 'Data collection disabled - click to enable';
+togBtn.setAttribute('data-enabled', nowEn ? 'true' : 'false');
+togBtn.classList.toggle('is-enabled', nowEn);
+togBtn.classList.toggle('is-disabled', !nowEn);
+togBtn.setAttribute('title', ttl);
+togBtn.setAttribute('aria-label', ttl);
+var stEl = document.getElementById('kpiCollectionStatusTitle');
+if (stEl) stEl.textContent = nowEn ? 'Metrics tracked' : 'Collection paused';
+var ban = document.getElementById('appPausedBanner');
+if (ban) ban.style.display = nowEn ? 'none' : '';
+self.collectionDisabled = !nowEn;
+if (nowEn) self.startLivePolling();
+else if (window._rcPollingTimer) { clearInterval(window._rcPollingTimer); window._rcPollingTimer = null; }
+if (d.hubDisabled && wantEn) self.showNoticeModal('App Disabled in Hubitat', 'This app is currently disabled in Hubitat Apps list. Uncheck Disable on the Hubitat Apps page to resume collection.', false);
+} else {
+self.showNoticeModal('Toggle Failed', (d && d.error) || 'Could not update collection status.', true);
+}
+} catch (err) {
+self.showNoticeModal('Toggle Failed', 'Network error while toggling data collection.', true);
+} finally {
+togBtn.disabled = false;
+}
+});
+}
+},
+showConfirmModal: function(options) {
+var modal = document.getElementById('rcConfirmModal'), titleEl = document.getElementById('rcConfirmModalTitleText'), bodyEl = document.getElementById('rcConfirmModalBody'), iconEl = document.getElementById('rcConfirmModalIcon'), closeBtn = document.getElementById('rcConfirmModalCloseBtn'), cancelBtn = document.getElementById('rcConfirmModalCancelBtn'), confirmBtn = document.getElementById('rcConfirmModalConfirmBtn'), confirmTextEl = document.getElementById('rcConfirmModalConfirmText');
+if (!modal || !confirmBtn || !cancelBtn) return;
+var isNoticeOnly = Boolean(options && options.noticeOnly);
+if (titleEl) titleEl.textContent = options.title || (isNoticeOnly ? 'Notice' : 'Confirmation');
+if (bodyEl) bodyEl.innerHTML = options.htmlMessage || escapeHtml(options.message || 'Are you sure?');
+if (iconEl) iconEl.className = 'fa-regular ' + (options.iconClass || (isNoticeOnly ? 'fa-circle-info' : 'fa-triangle-exclamation')) + ' p-confirm-dialog-icon';
+var cText = options.confirmText || (isNoticeOnly ? 'OK' : 'Yes');
+if (confirmTextEl) confirmTextEl.textContent = cText;
+confirmBtn.setAttribute('aria-label', cText);
+confirmBtn.className = isNoticeOnly ? 'p-button p-component p-confirm-dialog-accept p-button-primary' : 'p-button p-component p-confirm-dialog-accept p-button-text';
+cancelBtn.style.display = isNoticeOnly ? 'none' : '';
+function closeModal() { modal.classList.remove('rc-modal-open'); document.removeEventListener('keydown', onKeyDown); }
+function onKeyDown(evt) { if (evt.key === 'Escape') closeModal(); }
+if (closeBtn) closeBtn.onclick = function(e) { if (e) { e.preventDefault(); e.stopPropagation(); } closeModal(); };
+cancelBtn.onclick = function(e) { if (e) { e.preventDefault(); e.stopPropagation(); } closeModal(); };
+modal.onclick = function(e) { if (e && e.target === modal) closeModal(); };
+confirmBtn.onclick = function(e) { if (e) { e.preventDefault(); e.stopPropagation(); } closeModal(); if (typeof options.onConfirm === 'function') options.onConfirm(); };
+document.addEventListener('keydown', onKeyDown);
+modal.classList.add('rc-modal-open');
+try { (isNoticeOnly ? confirmBtn : cancelBtn).focus(); } catch (err) {}
+},
+showNoticeModal: function(title, message, isError) {
+this.showConfirmModal({
+title: title || 'Notice',
+message: message || '',
+confirmText: 'OK',
+noticeOnly: true,
+iconClass: isError ? 'fa-circle-exclamation' : 'fa-circle-info'
+});
+},
+renderSubAppList: function() {
+var self = this, container = document.getElementById('subAppListContainer');
+if (!container) return;
+var kpiCountEl = document.getElementById('kpiSubAppCount');
+var totalCountEl = document.getElementById('subAppTotalCount');
+if (self.viewsLoaded === false) {
+if (kpiCountEl) kpiCountEl.textContent = '--';
+if (totalCountEl) totalCountEl.textContent = 'Loading...';
+container.innerHTML = '<div class="surface-ground border-1 surface-border border-round-lg p-3 text-center text-600 text-sm flex align-items-center justify-content-center gap-2"><i class="fa-regular fa-arrows-rotate rc-icon-spin"></i><span>Loading Graphs...</span></div>';
+return;
+}
+var viewsMap = self.savedViews || {};
+var ids = Object.keys(viewsMap).sort(function(a, b) {
+var la = String((viewsMap[a] && viewsMap[a].label) || ('Graph #' + a));
+var lb = String((viewsMap[b] && viewsMap[b].label) || ('Graph #' + b));
+return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
+});
+if (kpiCountEl) kpiCountEl.textContent = String(ids.length);
+if (totalCountEl) totalCountEl.textContent = ids.length + ' total';
+if (ids.length === 0) {
+container.innerHTML = '<div class="surface-ground border-1 surface-border border-round-lg p-3 text-center text-600 text-sm">No Graphs created yet. Enter a name below and click Save to create one.</div>';
+return;
+}
+var presetLabels = { day: 'Latest Day', week: 'Latest Week', month: 'Latest Month', year: 'Latest Year', custom: 'Specific Date Range' };
+var granLabels = { '1': 'Raw (1m)', '5': '5-Minute Average', '15': '15-Minute Average', '60': '1-Hour Average' };
+var themeLabels = { auto: 'Auto', light: 'Light', dark: 'Dark' };
+var defaultAnnCatalog = self.annotationCatalog || {}, defaultAnnOrder = Object.keys(defaultAnnCatalog);
+var html = '', tagCls = 'inline-block border-round text-xs font-semibold px-2 py-1 surface-ground border-1 surface-border text-900';
+ids.forEach(function(id) {
+var v = viewsMap[id] || {}, childId = v.id || id, label = v.label || ('Graph #' + childId);
+var presetKey = String(v.preset || 'month'), dateRangeStr = presetLabels[presetKey] || presetKey;
+if (presetKey === 'custom') dateRangeStr = (v.fromDate || '--') + ' to ' + (v.toDate || '--');
+var granKey = String(v.granularity || '60'), granStr = granLabels[granKey] || (granKey + 'm');
+var yScaleStr = (String(v.yScale || 'adjusted') === 'adjusted') ? 'Y-Scale: Adjusted (±10%)' : 'Y-Scale: Full Range';
+var titlesStr = (String(v.showTitles || 'true') === 'false') ? 'Titles: Hidden' : 'Titles: Shown';
+var statsStr = (String(v.showStats || 'true') === 'false') ? 'Stats: Hidden' : 'Stats: Shown';
+var syncScrubStr = (String(v.syncScrub || 'true') === 'false') ? 'Crosshair: Off' : 'Crosshair: Synced';
+var themeStr = 'Theme: ' + (themeLabels[String(v.theme || 'auto')] || String(v.theme || 'auto'));
+var zoomStr = (String(v.zoom || 'false') === 'true') ? 'Zoom: On' : 'Zoom: Off';
+var colsNum = Math.min(Math.max(parseInt(String(v.cols || '1'), 10) || 1, 1), 10);
+var layoutStr = (colsNum === 1) ? '1 Column (Stacked)' : (colsNum + ' Columns');
+var heightStr = 'Height: ' + String(v.height || '320px');
+var metricsArr = Array.isArray(v.metrics) ? v.metrics : String(v.metrics !== undefined ? v.metrics : '').split(',').filter(Boolean);
+var metricNames = metricsArr.map(function(k) { return (v.labels && v.labels[k]) ? v.labels[k] : (self.metricOptions && self.metricOptions[k] ? self.metricOptions[k] : k); }).join(', ') || 'None';
+var annStr = 'None';
+if (String(v.annotation || 'true') !== 'false') {
+var enabledAnns = [];
+defaultAnnOrder.forEach(function(ak) {
+var isVis = (!v.annVis || v.annVis[ak] === undefined) ? true : Boolean(v.annVis[ak]);
+if (isVis) {
+var customAnnLbl = (v.annLabels && v.annLabels[ak]) ? v.annLabels[ak] : null;
+var catEntry = defaultAnnCatalog[ak];
+var defAnnLbl = (catEntry && typeof catEntry === 'object') ? (catEntry.label || catEntry.defaultLabel || ak) : (catEntry || ak);
+enabledAnns.push(customAnnLbl || defAnnLbl);
+}
+});
+annStr = enabledAnns.length > 0 ? enabledAnns.join(', ') : 'None';
+}
+var configUrl = '/installedapp/configure/' + encodeURIComponent(childId);
+html += '<div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3 cursor-pointer subapp-card-row" data-href="' + configUrl + '"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-chart-line text-xl"></i></div><div class="flex-1 min-w-0"><a href="' + configUrl + '" class="font-semibold text-900 text-base no-underline hover:underline">' + escapeHtml(label) + '</a><div class="flex flex-wrap gap-1 mt-2">' +
+'<span class="' + tagCls + '">' + escapeHtml(dateRangeStr) + '</span><span class="' + tagCls + '">' + escapeHtml(granStr) + '</span><span class="' + tagCls + '">' + escapeHtml(layoutStr) + '</span><span class="' + tagCls + '">' + escapeHtml(heightStr) + '</span><span class="' + tagCls + '">' + escapeHtml(yScaleStr) + '</span><span class="' + tagCls + '">' + escapeHtml(themeStr) + '</span><span class="' + tagCls + '">' + escapeHtml(titlesStr) + '</span><span class="' + tagCls + '">' + escapeHtml(statsStr) + '</span><span class="' + tagCls + '">' + escapeHtml(syncScrubStr) + '</span><span class="' + tagCls + '">' + escapeHtml(zoomStr) + '</span></div>' +
+'<div class="text-sm text-600 line-height-3 mt-1"><strong class="text-900 font-semibold">Visible Graphs:</strong> ' + escapeHtml(metricNames) + '</div><div class="text-sm text-600 line-height-3 mt-1"><strong class="text-900 font-semibold">Event Annotations:</strong> ' + escapeHtml(annStr) + '</div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button type="button" class="p-button p-component reliability-action-button p-button-rounded p-button-danger px-3 white-space-nowrap flex-shrink-0 btn-delete-subapp" data-id="' + escapeHtml(childId) + '" data-label="' + escapeHtml(label) + '"><span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Delete</span></button></div></div>';
+});
+container.innerHTML = html;
+container.querySelectorAll('.subapp-card-row').forEach(function(card) {
+card.addEventListener('click', function(e) {
+if (e.target && e.target.closest && e.target.closest('a, button')) return;
+if (window.getSelection && String(window.getSelection()).length > 0) return;
+var href = card.getAttribute('data-href');
+if (href) window.location.href = href;
+});
+});
+container.querySelectorAll('.btn-delete-subapp').forEach(function(btn) {
+btn.addEventListener('click', function(e) {
+if (e) { e.preventDefault(); e.stopPropagation(); }
+var targetId = btn.getAttribute('data-id'), targetLabel = btn.getAttribute('data-label') || ('Graph #' + targetId);
+self.showConfirmModal({
+title: 'Delete Graph', htmlMessage: 'This will permanently remove <strong>' + escapeHtml(targetLabel) + '</strong>. Are you sure?', confirmText: 'Delete',
+onConfirm: async function() {
+btn.disabled = true; btn.innerHTML = '<span class="p-button-label">Deleting...</span>';
+try {
+var resp = await fetch(self.apiDeleteViewPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: targetId }) });
+var data = await resp.json();
+if (resp.ok && data && data.success) { self.savedViews = data.savedViews || {}; self.renderSubAppList(); }
+else { btn.disabled = false; btn.innerHTML = '<span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Delete</span>'; }
+} catch (err) { btn.disabled = false; btn.innerHTML = '<span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Delete</span>'; }
+}
+});
+});
+});
+},
+lazyRefreshSubAppList: async function() {
+var self = this;
+if (!self.apiListViewsPath || self._isRefreshingViews) return;
+self._isRefreshingViews = true;
+try {
+var sep = self.apiListViewsPath.indexOf('?') !== -1 ? '&' : '?';
+var resp = await fetch(self.apiListViewsPath + sep + 't=' + Date.now());
+if (resp.ok) {
+var data = await resp.json();
+if (data && data.success && data.savedViews) {
+var wasUnloaded = (self.viewsLoaded === false);
+var viewsChanged = JSON.stringify(self.savedViews || {}) !== JSON.stringify(data.savedViews || {});
+self.viewsLoaded = true;
+if (wasUnloaded || viewsChanged) {
+self.savedViews = data.savedViews;
+self.renderSubAppList();
+if (window.autoCommitHubitatAppInstall) {
+Object.keys(self.savedViews || {}).forEach(function(cid) {
+window.autoCommitHubitatAppInstall(cid, Boolean(self.savedViews[cid] && self.savedViews[cid].installCommitted));
+});
+}
+}
+} else if (self.viewsLoaded === false) {
+self.viewsLoaded = true;
+self.renderSubAppList();
+}
+} else if (self.viewsLoaded === false) {
+self.viewsLoaded = true;
+self.renderSubAppList();
+}
+} catch (err) {
+if (self.viewsLoaded === false) {
+self.viewsLoaded = true;
+self.renderSubAppList();
+}
+} finally { self._isRefreshingViews = false; }
+},
+setupSubAppManagement: function() {
+var self = this;
+self.renderSubAppList();
+setTimeout(function() { self.lazyRefreshSubAppList(); }, self.viewsLoaded === false ? 0 : 100);
+window.addEventListener('pageshow', function() { setTimeout(function() { self.lazyRefreshSubAppList(); }, 50); });
+document.addEventListener('visibilitychange', function() { if (!document.hidden) self.lazyRefreshSubAppList(); });
+var nameInput = document.getElementById('newSubAppNameInput'), saveBtn = document.getElementById('saveNewSubAppBtn'), saveOpenBtn = document.getElementById('saveAndOpenNewSubAppBtn');
+async function createSubApp(openAfterSave, triggerBtn) {
+if (!triggerBtn) return;
+if (saveBtn) saveBtn.disabled = true;
+if (saveOpenBtn) saveOpenBtn.disabled = true;
+var origHtml = triggerBtn.getAttribute('data-orig-html') || triggerBtn.innerHTML;
+triggerBtn.setAttribute('data-orig-html', origHtml);
+triggerBtn.innerHTML = '<span class="p-button-label">Saving...</span>';
+var customLabel = (nameInput && nameInput.value.trim() !== '') ? nameInput.value.trim() : '';
+try {
+var resp = await fetch(self.apiSaveViewPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: customLabel }) });
+var data = await resp.json();
+if (resp.ok && data && data.success) {
+if (data.id && window.autoCommitHubitatAppInstall) window.autoCommitHubitatAppInstall(data.id);
+if (openAfterSave && data.id) { window.location.href = '/installedapp/configure/' + encodeURIComponent(data.id); return; }
+self.savedViews = data.savedViews || {};
+self.renderSubAppList();
+if (nameInput) nameInput.value = '';
+triggerBtn.innerHTML = '<span class="p-button-icon p-button-icon-left fa-regular fa-check"></span><span class="p-button-label">Saved!</span>';
+setTimeout(function() { triggerBtn.innerHTML = origHtml; if (saveBtn) saveBtn.disabled = false; if (saveOpenBtn) saveOpenBtn.disabled = false; }, 1500);
+} else {
+self.showNoticeModal('Could Not Create Graph', data && data.error ? data.error : 'Failed to create Graph. Ensure Hub Metric Graphing Graph is installed and OAuth-enabled in Apps Code.', true);
+triggerBtn.innerHTML = origHtml; if (saveBtn) saveBtn.disabled = false; if (saveOpenBtn) saveOpenBtn.disabled = false;
+}
+} catch (err) {
+self.showNoticeModal('Could Not Create Graph', err && err.message ? err.message : 'Unexpected network error.', true);
+triggerBtn.innerHTML = origHtml; if (saveBtn) saveBtn.disabled = false; if (saveOpenBtn) saveOpenBtn.disabled = false;
+}
+}
+if (saveBtn) saveBtn.addEventListener('click', function(e) { if (e) { e.preventDefault(); e.stopPropagation(); } createSubApp(false, saveBtn); });
+if (saveOpenBtn) saveOpenBtn.addEventListener('click', function(e) { if (e) { e.preventDefault(); e.stopPropagation(); } createSubApp(true, saveOpenBtn); });
+},
+renderAdvancedContent: function(metrics) {
+var self = this;
+var lastReadText = metrics.lastRead || '--';
+var lastReadSpan = document.getElementById('lastReadVal');
+if (lastReadSpan) lastReadSpan.textContent = lastReadText;
+var headerLastReadSpan = document.getElementById('headerLastReadVal');
+if (headerLastReadSpan) headerLastReadSpan.textContent = lastReadText;
+var liveAccEl = document.getElementById('advancedAccordion');
+if (liveAccEl && !liveAccEl.open) return;
+var contentEl = document.getElementById('advancedContent');
+if (!contentEl) return;
+var html = '<table class="w-full table-spacing-normal">';
+var labels = { cpuAvg: '5m CPU avg', dbSize: 'Database Size', directJava: 'Direct Java', freeJava: 'Free Java', freeOs: 'Free OS', gatewayPing: 'Gateway Ping', uptime: 'Hub Uptime', storageSize: 'Local Storage', packetLoss: 'Packet Loss', pingJitter: 'Ping Jitter', temp: 'Temperature', totalJava: 'Total Java' };
+var sortedKeys = Object.keys(labels).filter(function(k) { return metrics[k] !== undefined; }).sort(function(a, b) {
+return labels[a].localeCompare(labels[b], undefined, { numeric: true, sensitivity: 'base' });
+});
+sortedKeys.forEach(function(k) {
+var val = metrics[k], displayVal = val;
+if (k === 'freeOs' || k === 'totalJava' || k === 'freeJava' || k === 'directJava' || k === 'dbSize' || k === 'storageSize') displayVal = self.formatNumber(val) + ' MB';
+else if (k === 'gatewayPing' || k === 'pingJitter') displayVal = self.formatNumber(val) + ' ms';
+else if (k === 'packetLoss') displayVal = self.formatNumber(val) + ' %';
+else if (k === 'uptime') displayVal = self.formatNumber(val) + ' s (' + (val / 86400).toFixed(1) + ' days)';
+else if (k === 'temp') displayVal = val + ' °C';
+html += '<tr class="py-1"><td class="py-1 px-3 border-round-xl bg-hubitat-neutral-10" style="overflow-wrap: anywhere;"><div class="flex align-items-center justify-content-between gap-3"><span class="font-semibold flex align-items-center gap-2 text-900"><i class="fa-regular ' + self.getDefaultIcon(k) + ' text-600 fa-fw"></i><span>' + escapeHtml(labels[k]) + '</span></span><span class="text-right">' + escapeHtml(displayVal) + '</span></div></td></tr>';
+});
+contentEl.innerHTML = html + '</table>';
+},
+""")
+    }
+}
+
+String getDashboardActionJs() {
+    return getCachedStaticString("dashboardActionJs") {
+        stripLibraryMarkers("""
+updateVisibilityAndRender: function() {
+var exportCsvBtn = document.getElementById('exportCsvBtn'), exportJsonBtn = document.getElementById('exportJsonBtn'), exportRangeGroup = document.getElementById('exportDateRangeGroup'), clearBtn = document.getElementById('clearDataBtn');
+var hasFiles = Boolean(this.availableDates && this.availableDates.length > 0);
+if (clearBtn) clearBtn.style.display = hasFiles ? 'inline-flex' : 'none';
+if (exportCsvBtn) exportCsvBtn.style.display = hasFiles ? 'inline-flex' : 'none';
+if (exportJsonBtn) exportJsonBtn.style.display = hasFiles ? 'inline-flex' : 'none';
+if (exportRangeGroup) exportRangeGroup.style.display = hasFiles ? 'flex' : 'none';
+if (hasFiles) this.renderExportDateOptions();
+},
+renderExportDateOptions: function() {
+var fromSel = document.getElementById('exportDateFrom'), toSel = document.getElementById('exportDateTo'), dates = this.availableDates || [];
+if (!fromSel || !toSel || dates.length === 0) return;
+if (!this.currentFromDate || dates.indexOf(this.currentFromDate) === -1) this.currentFromDate = dates[0];
+if (!this.currentToDate || dates.indexOf(this.currentToDate) === -1) this.currentToDate = dates[dates.length - 1];
+if (this.currentFromDate > this.currentToDate) this.currentToDate = this.currentFromDate;
+fromSel.innerHTML = '';
+for (var i = 0; i < dates.length; i++) {
+var dFrom = dates[i];
+if (dFrom <= this.currentToDate) {
+var optF = document.createElement('option'); optF.value = dFrom; optF.textContent = dFrom;
+if (dFrom === this.currentFromDate) optF.selected = true;
+fromSel.appendChild(optF);
+}
+}
+toSel.innerHTML = '';
+for (var j = 0; j < dates.length; j++) {
+var dTo = dates[j];
+if (dTo >= this.currentFromDate) {
+var optT = document.createElement('option'); optT.value = dTo; optT.textContent = dTo;
+if (dTo === this.currentToDate) optT.selected = true;
+toSel.appendChild(optT);
+}
+}
+if (window.initHubitatPrimeDropdowns) window.initHubitatPrimeDropdowns(document);
+},
+buildSparsePointObj: function(item) {
+var rec = { e: item.epoch };
+if (item.uptime) rec.u = item.uptime; if (item.freeOs) rec.fo = item.freeOs; if (item.cpuAvg) rec.ca = item.cpuAvg;
+if (item.totalJava) rec.tj = item.totalJava; if (item.freeJava) rec.fj = item.freeJava; if (item.directJava) rec.dj = item.directJava;
+if (item.dbSize) rec.db = item.dbSize; if (item.storageSize) rec.ls = item.storageSize; if (item.gatewayPing) rec.gp = item.gatewayPing;
+if (item.packetLoss) rec.pl = item.packetLoss; if (item.pingJitter) rec.pj = item.pingJitter; if (item.temp) rec.tp = item.temp;
+if (item.annotation) rec.a = item.annotation;
+return rec;
+},
+processImportedPoints: async function(importedPoints, btnEl, e) {
+var self = this;
+if (e) { e.preventDefault(); e.stopPropagation(); }
+if (!importedPoints || importedPoints.length === 0) {
+if (btnEl) {
+btnEl.textContent = '⚠ No Data Found';
+setTimeout(function() { btnEl.innerHTML = btnEl.getAttribute('data-original-html') || btnEl.getAttribute('data-original-text'); btnEl.disabled = false; }, 2000);
+}
+return;
+}
+self.loadedDataPoints = [];
+var grouped = {};
+importedPoints.forEach(function(item) {
+var dt = new Date(Number(item.epoch));
+if (isNaN(dt.getTime())) return;
+var dateKey = self.formatLocalDateStr(dt);
+if (!grouped[dateKey]) grouped[dateKey] = [];
+grouped[dateKey].push(item);
+});
+var dateKeys = Object.keys(grouped);
+for (var j = 0; j < dateKeys.length; j++) {
+var dk = dateKeys[j], incomingLinesForDay = grouped[dk], existingLinesForDay = [];
+var existingText = await self.fetchDateMetricText(dk, true);
+if (existingText) existingLinesForDay = self.parseMetricContent(existingText);
+var lineMap = {};
+existingLinesForDay.forEach(function(item) { if (item && item.epoch) lineMap[item.epoch] = item; });
+incomingLinesForDay.forEach(function(item) { if (item && item.epoch) lineMap[item.epoch] = item; });
+var mergedLines = Object.values(lineMap).sort(function(a, b) { return (Number(a.epoch) || 0) - (Number(b.epoch) || 0); });
+var fileContent = mergedLines.map(function(item) { return JSON.stringify(self.buildSparsePointObj(item)); }).join('\\n') + '\\n';
+await fetch(self.apiUploadPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'rc_hub_metrics_' + dk + '.json', content: fileContent }) });
+}
+if (btnEl) {
+btnEl.textContent = '✓ Imported (' + importedPoints.length + ')';
+setTimeout(function() { btnEl.innerHTML = btnEl.getAttribute('data-original-html') || btnEl.getAttribute('data-original-text'); btnEl.disabled = false; window.location.reload(); }, 1500);
+}
+},
+parseCsvMetricFile: function(csvText) {
+var self = this, lines = csvText.split(/\\r?\\n/).filter(function(l) { return l.trim().length > 0; });
+if (lines.length < 2) return [];
+function parseCsvLine(str) {
+var result = [], cur = '', inQuotes = false;
+for (var i = 0; i < str.length; i++) {
+var c = str[i];
+if (c === '"') { if (inQuotes && str[i + 1] === '"') { cur += '"'; i++; } else inQuotes = !inQuotes; }
+else if (c === ',' && !inQuotes) { result.push(cur.trim()); cur = ''; }
+else cur += c;
+}
+result.push(cur.trim());
+return result;
+}
+var headers = parseCsvLine(lines[0]).map(function(h) { return h.toLowerCase().replace(/[^a-z0-9]/g, ''); });
+var records = [];
+for (var i = 1; i < lines.length; i++) {
+var cols = parseCsvLine(lines[i]);
+if (cols.length < 2) continue;
+var row = {};
+for (var c = 0; c < headers.length; c++) {
+var colName = headers[c], colVal = cols[c] !== undefined ? cols[c] : '';
+if (colName === 'epoch' || colName === 'e') row.epoch = Number(colVal);
+else if (colName === 'timestamp' || colName === 'time' || colName === 't') row.time = colVal;
+else if (colName === 'annotation' || colName === 'a') row.annotation = colVal ? colVal.trim() : '';
+else {
+var matchedKey = null;
+Object.keys(self.metricOptions).forEach(function(k) {
+var titleClean = (self.metricOptions[k] || k).toLowerCase().replace(/[^a-z0-9]/g, '');
+if (colName === k.toLowerCase() || colName === titleClean) matchedKey = k;
+});
+if (matchedKey) row[matchedKey] = colVal !== '' && !isNaN(colVal) ? Number(colVal) : colVal;
+}
+}
+var norm = self.normalizePoint(row);
+if (norm) records.push(norm);
+}
+return records;
+},
+setupActionButtons: function() {
+var self = this, fromSel = document.getElementById('exportDateFrom'), toSel = document.getElementById('exportDateTo');
+if (fromSel) {
+fromSel.addEventListener('change', function() {
+self.currentFromDate = fromSel.value;
+if (self.currentToDate < self.currentFromDate) self.currentToDate = self.currentFromDate;
+self.loadedDataPoints = []; self.renderExportDateOptions();
+});
+}
+if (toSel) {
+toSel.addEventListener('change', function() {
+self.currentToDate = toSel.value;
+if (self.currentFromDate > self.currentToDate) self.currentFromDate = self.currentToDate;
+self.loadedDataPoints = []; self.renderExportDateOptions();
+});
+}
+var exportJsonBtn = document.getElementById('exportJsonBtn');
+if (exportJsonBtn) {
+exportJsonBtn.addEventListener('click', async function(e) {
+if (e) { e.preventDefault(); e.stopPropagation(); }
+if (!self.loadedDataPoints || self.loadedDataPoints.length === 0) {
+var origHtml = exportJsonBtn.innerHTML; exportJsonBtn.disabled = true; exportJsonBtn.textContent = 'Loading Data...';
+try { await self.loadSelectedDateFiles(); } finally { exportJsonBtn.disabled = false; exportJsonBtn.innerHTML = origHtml; }
+}
+if (!self.loadedDataPoints || self.loadedDataPoints.length === 0) { self.showNoticeModal('No Metric Data', 'No metric data available in the selected date range to export.', false); return; }
+var blob = new Blob([JSON.stringify(self.loadedDataPoints, null, 2)], { type: 'application/json;charset=utf-8;' });
+var link = document.createElement('a'), url = URL.createObjectURL(blob);
+var rangeStr = (self.currentFromDate && self.currentToDate) ? (self.currentFromDate === self.currentToDate ? self.currentFromDate : (self.currentFromDate + '_to_' + self.currentToDate)) : self.formatLocalDateStr(new Date());
+link.setAttribute('href', url); link.setAttribute('download', 'rc_hub_metrics_' + rangeStr + '.json');
+link.style.visibility = 'hidden'; document.body.appendChild(link); link.click(); document.body.removeChild(link); URL.revokeObjectURL(url);
+});
+}
+var exportCsvBtn = document.getElementById('exportCsvBtn');
+if (exportCsvBtn) {
+exportCsvBtn.addEventListener('click', async function(e) {
+if (e) { e.preventDefault(); e.stopPropagation(); }
+if (!self.loadedDataPoints || self.loadedDataPoints.length === 0) {
+var origHtml = exportCsvBtn.innerHTML; exportCsvBtn.disabled = true; exportCsvBtn.textContent = 'Loading Data...';
+try { await self.loadSelectedDateFiles(); } finally { exportCsvBtn.disabled = false; exportCsvBtn.innerHTML = origHtml; }
+}
+if (!self.loadedDataPoints || self.loadedDataPoints.length === 0) { self.showNoticeModal('No Metric Data', 'No metric data available in the selected date range to export.', false); return; }
+function quoteCsvCell(val) {
+var s = String(val !== undefined && val !== null ? val : '');
+if (/^[=+\\-@\\t\\r]/.test(s) && !/^-\\d+(\\.\\d+)?\$/.test(s)) s = "'" + s;
+return '"' + s.replace(/"/g, '""') + '"';
+}
+var allMetricKeys = Object.keys(self.metricOptions), header = 'Epoch,Timestamp';
+allMetricKeys.forEach(function(k) { header += ',' + quoteCsvCell(self.metricOptions[k] || k); });
+var csvContent = header + ',Annotation\\n';
+for (var i = 0; i < self.loadedDataPoints.length; i++) {
+var row = self.loadedDataPoints[i], line = Number(row.epoch || 0) + ',' + quoteCsvCell(row.time || '');
+allMetricKeys.forEach(function(k) {
+var val = row[k] !== undefined && row[k] !== null ? Number(row[k]) : '';
+line += ',' + (isNaN(val) ? '' : val);
+});
+line += ',' + quoteCsvCell((row.annotation && typeof row.annotation === 'string') ? row.annotation : '');
+csvContent += line + '\\n';
+}
+var blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+var link = document.createElement('a'), url = URL.createObjectURL(blob);
+var rangeStr = (self.currentFromDate && self.currentToDate) ? (self.currentFromDate === self.currentToDate ? self.currentFromDate : (self.currentFromDate + '_to_' + self.currentToDate)) : self.formatLocalDateStr(new Date());
+link.setAttribute('href', url); link.setAttribute('download', 'rc_hub_metrics_' + rangeStr + '.csv');
+link.style.visibility = 'hidden'; document.body.appendChild(link); link.click(); document.body.removeChild(link); URL.revokeObjectURL(url);
+});
+}
+var importJsonBtn = document.getElementById('importJsonBtn'), importJsonFileInput = document.getElementById('importJsonFileInput');
+if (importJsonBtn && importJsonFileInput) {
+importJsonBtn.addEventListener('click', function(e) { if (e) { e.preventDefault(); e.stopPropagation(); } importJsonFileInput.value = ''; importJsonFileInput.click(); });
+importJsonFileInput.addEventListener('change', function(e) {
+if (e) { e.preventDefault(); e.stopPropagation(); }
+var file = e.target.files && e.target.files[0]; if (!file) return;
+importJsonBtn.disabled = true; importJsonBtn.setAttribute('data-original-html', importJsonBtn.innerHTML); importJsonBtn.setAttribute('data-original-text', 'Import from JSON'); importJsonBtn.textContent = 'Importing...';
+var reader = new FileReader();
+reader.onload = function(evt) { self.processImportedPoints(self.parseMetricContent(evt.target.result), importJsonBtn, e); };
+reader.readAsText(file);
+});
+}
+var importCsvBtn = document.getElementById('importCsvBtn'), importCsvFileInput = document.getElementById('importCsvFileInput');
+if (importCsvBtn && importCsvFileInput) {
+importCsvBtn.addEventListener('click', function(e) { if (e) { e.preventDefault(); e.stopPropagation(); } importCsvFileInput.value = ''; importCsvFileInput.click(); });
+importCsvFileInput.addEventListener('change', function(e) {
+if (e) { e.preventDefault(); e.stopPropagation(); }
+var file = e.target.files && e.target.files[0]; if (!file) return;
+importCsvBtn.disabled = true; importCsvBtn.setAttribute('data-original-html', importCsvBtn.innerHTML); importCsvBtn.setAttribute('data-original-text', 'Import from CSV'); importCsvBtn.textContent = 'Importing...';
+var reader = new FileReader();
+reader.onload = function(evt) { self.processImportedPoints(self.parseCsvMetricFile(evt.target.result), importCsvBtn, e); };
+reader.readAsText(file);
+});
+}
+var importRetroBtn = document.getElementById('importRetroEventsBtn'), importRetroIcon = document.getElementById('importRetroEventsBtnIcon'), importRetroLabel = document.getElementById('importRetroEventsBtnLabel'), importRetroErr = document.getElementById('importRetroEventsError');
+if (importRetroBtn && self.apiImportEventsPath) {
+importRetroBtn.addEventListener('click', async function(e) {
+if (e) { e.preventDefault(); e.stopPropagation(); }
+importRetroBtn.disabled = true;
+if (importRetroErr) { importRetroErr.style.display = 'none'; importRetroErr.textContent = ''; }
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-arrows-rotate rc-icon-spin';
+(importRetroLabel || importRetroBtn).textContent = 'Starting backfill...';
+var pollStopped = false, pollBusy = false, pollTimer = null;
+if (self.apiImportEventsStatusPath) {
+pollTimer = setInterval(async function() {
+if (pollStopped || pollBusy) return;
+pollBusy = true;
+try {
+var sep = self.apiImportEventsStatusPath.indexOf('?') !== -1 ? '&' : '?';
+var sr = await fetch(self.apiImportEventsStatusPath + sep + 't=' + Date.now());
+if (!pollStopped && sr.ok) {
+var st = await sr.json();
+if (!pollStopped && st && st.success && st.running && st.message) {
+(importRetroLabel || importRetroBtn).textContent = String(st.message);
+}
+}
+} catch (ep) {} finally {
+pollBusy = false;
+}
+}, 300);
+}
+try {
+var resp = await fetch(self.apiImportEventsPath, { method: 'POST' });
+var rawText = await resp.text(), data = null;
+pollStopped = true;
+if (pollTimer) clearInterval(pollTimer);
+try { data = rawText ? JSON.parse(rawText) : null; } catch (eJson) {}
+if (resp.ok && data && data.success) {
+var count = Number(data.importedCount || 0), daysUpdated = Number(data.daysUpdated || 0), pendingByDate = data.clientPendingByDate || {}, pendingDates = Object.keys(pendingByDate).sort();
+if (pendingDates.length > 0) {
+var fwRegex = /^\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?\$/;
+for (var dIdx = 0; dIdx < pendingDates.length; dIdx++) {
+var dk = pendingDates[dIdx], dayEvs = pendingByDate[dk] || [];
+if (dayEvs.length === 0) continue;
+(importRetroLabel || importRetroBtn).textContent = 'Merging day ' + (dIdx + 1) + '/' + pendingDates.length + ' (' + count + ' added)...';
+var fText = await self.fetchDateMetricText(dk, true);
+var existingPts = fText ? self.parseMetricContent(fText) : [];
+if (!existingPts || existingPts.length === 0) continue;
+var dayModified = false;
+for (var eIdx = 0; eIdx < dayEvs.length; eIdx++) {
+var ev = dayEvs[eIdx], evEpoch = Number(ev.epoch || 0), evLabel = String(ev.label || ''), evCat = String(ev.category || '');
+if (!evEpoch || !evLabel) continue;
+var closestPt = null, minDiff = Infinity;
+for (var pIdx = 0; pIdx < existingPts.length; pIdx++) {
+var pt = existingPts[pIdx], diff = Math.abs(Number(pt.epoch || 0) - evEpoch);
+if (diff < minDiff) { minDiff = diff; closestPt = pt; }
+}
+if (!closestPt || minDiff > 900000) continue;
+var already = false;
+for (var cIdx = 0; cIdx < existingPts.length; cIdx++) {
+var cpt = existingPts[cIdx];
+if (Math.abs(Number(cpt.epoch || 0) - evEpoch) <= 600000 || cpt === closestPt) {
+var exA = String(cpt.annotation || '').trim();
+if (exA) {
+var toks = exA.split(';');
+for (var tIdx = 0; tIdx < toks.length; tIdx++) {
+var tok = toks[tIdx].trim(); if (!tok) continue;
+if (evCat === 'systemStart') { if (tok.toLowerCase() === 'reboot' || fwRegex.test(tok)) { already = true; break; } }
+else if (tok.toLowerCase() === evLabel.toLowerCase()) { already = true; break; }
+}
+}
+}
+if (already) break;
+}
+if (!already) {
+var curA = String(closestPt.annotation || '').trim();
+closestPt.annotation = (curA ? (curA + '; ' + evLabel) : evLabel).substring(0, 160);
+dayModified = true; count++;
+}
+}
+if (dayModified) {
+(importRetroLabel || importRetroBtn).textContent = 'Saving day ' + (dIdx + 1) + '/' + pendingDates.length + ' (' + count + ' added)...';
+var fileContent = existingPts.map(function(item) { return JSON.stringify(self.buildSparsePointObj(item)); }).join('\\n') + '\\n';
+var upResp = await fetch(self.apiUploadPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'rc_hub_metrics_' + dk + '.json', content: fileContent }) });
+if (upResp && upResp.ok) daysUpdated++;
+}
+}
+}
+self.loadedDataPoints = [];
+window._rcDateFileCache = {};
+if (data.dataRevision) self.dataRevision = Number(data.dataRevision) || ((self.dataRevision || 1) + 1);
+else if (daysUpdated > 0) self.dataRevision = (Number(self.dataRevision) || 1) + 1;
+var kw = document.getElementById('headerWeeklyStorageVal');
+if (kw && data.weeklyStorage) kw.textContent = String(data.weeklyStorage);
+var countFmt = self.formatNumber ? self.formatNumber(count) : String(count);
+if (data.noMetricFiles && (!self.availableDates || self.availableDates.length === 0)) {
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-circle-info';
+(importRetroLabel || importRetroBtn).textContent = 'No metric files yet';
+} else {
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-check';
+(importRetroLabel || importRetroBtn).textContent = count > 0
+? ('✓ Backfilled ' + countFmt + ' ' + (count === 1 ? 'event' : 'events') + ' (' + daysUpdated + ' ' + (daysUpdated === 1 ? 'day' : 'days') + ')')
+: '✓ Up to date (0 events added)';
+}
+} else {
+var errDetail = (data && data.error) ? data.error : ('HTTP ' + resp.status);
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-triangle-exclamation';
+(importRetroLabel || importRetroBtn).textContent = 'Backfill failed';
+if (importRetroErr) { importRetroErr.textContent = 'Error: ' + errDetail; importRetroErr.style.display = 'block'; }
+}
+} catch (err) {
+pollStopped = true;
+if (pollTimer) clearInterval(pollTimer);
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-triangle-exclamation';
+(importRetroLabel || importRetroBtn).textContent = 'Backfill failed';
+if (importRetroErr) { importRetroErr.textContent = 'Error: ' + (err && err.message ? err.message : String(err)); importRetroErr.style.display = 'block'; }
+} finally {
+pollStopped = true;
+if (pollTimer) clearInterval(pollTimer);
+importRetroBtn.disabled = false;
+}
+});
+}
+var clearBtn = document.getElementById('clearDataBtn');
+if (clearBtn) {
+clearBtn.addEventListener('click', function(e) {
+if (e) { e.preventDefault(); e.stopPropagation(); }
+self.showConfirmModal({
+title: 'Clear All Data', htmlMessage: 'This will permanently remove all historical daily data files. Are you sure?', confirmText: 'Clear All Data',
+onConfirm: async function() {
+clearBtn.disabled = true; clearBtn.textContent = 'Clearing...';
+try { await fetch(self.apiClearPath, { method: 'POST' }); } catch (err) {}
+window.location.reload();
+}
+});
+});
+}
+}
+""")
+    }
+}

@@ -1,12 +1,21 @@
 {
   "packageName": "Hub Metric Graphing",
   "author": "Rasmus Christiansen",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "minimumHEVersion": "2.3.9",
-  "dateReleased": "2026-12-02",
+  "dateReleased": "2026-12-04",
   "licenseFile": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/LICENSE",
   "documentationLink": "https://github.com/rcconsult-hubitat/Hub_Metric_Graphing#readme",
-  "releaseNotes": "v1.1.1: Organized event markers into clear categories (Backups, Hub Modes, Network, Radios, System) with one-click reset, added accordion memory and live event-backfill progress, and dramatically sped up multi-month graph loading with browser caching.",
+  "releaseNotes": "v1.2.0: Added one-click dashboard pause/resume, an interactive Overview & Quick Guide with inline (?) help popups, one-click back navigation from Graphs, nested Graph Settings sections, weekly storage usage estimates, and faster page loading and compilation.",
+  "bundles": [
+    {
+      "id": "2b3c4d5e-2000-4b6c-9d0e-1f2a3b4c5d00",
+      "name": "Hub Metric Graphing Libraries",
+      "namespace": "rcHubMetricGraph",
+      "location": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/Hub_Metric_Graphing_Libraries.zip",
+      "required": true
+    }
+  ],
   "apps": [
     {
       "id": "f5c6a7b8-1d2e-4354-8e6f-7a8b9c0d1e05",
@@ -19,9 +28,9 @@
     },
     {
       "id": "a6d7b8c9-2e3f-4465-9f7a-8b9c0d1e2f06",
-      "name": "Hub Metric Graphing View",
+      "name": "Hub Metric Graphing Graph",
       "namespace": "rcHubMetricGraph",
-      "location": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/Hub_Metric_Graphing_View.groovy",
+      "location": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/Hub_Metric_Graphing_Graph.groovy",
       "required": true,
       "oauth": true,
       "primary": false
