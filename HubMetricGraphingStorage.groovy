@@ -6,9 +6,13 @@ library(
     description: "Hub File I/O, GZIP Rollover, Columnar Delta Encoding, and Historical Event Backfill for Hub Metric Graphing."
 )
 
+String sanitizeFilenameForLog(String fileName) {
+    return UNSAFE_LABEL_CHARS_PATTERN.matcher((fileName ?: "").toString()).replaceAll("").take(80)
+}
+
 Boolean writeHubFileDirect(String fileName, byte[] fileBytes, Boolean logWrite = true) {
     if (!isSafeFilename(fileName)) {
-        log.error("[Hub Metric Graphing] Security reject: writeHubFileDirect invalid filename '${fileName}'")
+        errorLog("Security reject: writeHubFileDirect invalid filename '${sanitizeFilenameForLog(fileName)}'")
         return false
     }
     try {
@@ -31,7 +35,7 @@ Boolean writeHubFileDirect(String fileName, byte[] fileBytes, Boolean logWrite =
         }
         return true
     } catch (Exception e) {
-        log.error("[Hub Metric Graphing] writeHubFileDirect failed for ${fileName}: ${e.message}")
+        errorLog("writeHubFileDirect failed for ${fileName}: ${e.message}")
         return false
     }
 }
@@ -40,14 +44,14 @@ Boolean writeHubFileDirect(String fileName, String fileContent) {
     try {
         return writeHubFileDirect(fileName, fileContent.getBytes("UTF-8"), true)
     } catch (Exception e) {
-        log.error("[Hub Metric Graphing] writeHubFileDirect string failed for ${fileName}: ${e.message}")
+        errorLog("writeHubFileDirect string failed for ${fileName}: ${e.message}")
         return false
     }
 }
 
 Boolean appendHubFileDirect(String fileName, byte[] newEntryBytes) {
     if (!isSafeFilename(fileName)) {
-        log.error("[Hub Metric Graphing] Security reject: appendHubFileDirect invalid filename '${fileName}'")
+        errorLog("Security reject: appendHubFileDirect invalid filename '${sanitizeFilenameForLog(fileName)}'")
         return false
     }
     ByteArrayOutputStream baos = null
@@ -137,7 +141,7 @@ List<String> getBufferedLinesForToday() {
 
 void deleteHubFileDirect(String fileName) {
     if (!isSafeFilename(fileName)) {
-        log.error("[Hub Metric Graphing] Security reject: deleteHubFileDirect invalid filename '${fileName}'")
+        errorLog("Security reject: deleteHubFileDirect invalid filename '${sanitizeFilenameForLog(fileName)}'")
         return
     }
     try {
@@ -208,7 +212,9 @@ List<String> getActualHubFiles(Boolean forceRefresh = false) {
             MEMORY_CACHE.put("storageSizeMb", [time: nowTime, data: mb])
             MEMORY_CACHE.put("hubFileNames", [time: nowTime, data: fileNames])
         }
-    } catch (Exception ignored) {}
+    } catch (Exception e) {
+        debugLog("getActualHubFiles query skipped: ${e.message}")
+    }
     return fileNames
 }
 
@@ -292,7 +298,9 @@ Double calculateStorageSizeMb() {
             debugLog("calculateStorageSizeMb: Calculated ${mb} MB (${totalBytes} bytes) via getHubFiles().")
             return mb
         }
-    } catch (Exception ignored) {}
+    } catch (Exception e) {
+        debugLog("calculateStorageSizeMb skipped: ${e.message}")
+    }
 
     return (state.lastStorageSizeMb != null) ? (state.lastStorageSizeMb as Double) : 0.0
 }
@@ -330,10 +338,16 @@ byte[] gzipDecompressBytes(byte[] compressedBytes) {
     try {
         bais = new ByteArrayInputStream(compressedBytes)
         gzis = new java.util.zip.GZIPInputStream(bais)
-        baos = new ByteArrayOutputStream(Math.max(compressedBytes.length * 3, 512))
+        baos = new ByteArrayOutputStream(Math.min(Math.max(compressedBytes.length * 3, 512), 1048576))
         byte[] buffer = new byte[4096]
+        int maxOutputBytes = 20971520
+        int totalRead = 0
         int len
         while ((len = gzis.read(buffer)) > 0) {
+            totalRead += len
+            if (totalRead > maxOutputBytes) {
+                throw new IllegalStateException("GZIP payload exceeds 20 MB decompression safety limit")
+            }
             baos.write(buffer, 0, len)
         }
         return baos.toByteArray()
@@ -344,17 +358,15 @@ byte[] gzipDecompressBytes(byte[] compressedBytes) {
     }
 }
 
-String formatWeeklyStorageConsumption() {
+Double getWeeklyStorageConsumptionKb() {
     def raw = state?.avgWeeklyStorageKb
-    if (raw == null) return "--"
+    if (raw == null) return null
     try {
         double d = (raw as Number).doubleValue()
-        if (Double.isNaN(d) || Double.isInfinite(d) || d < 0.0d) return "--"
-        if (d == 0.0d) return "0 KB"
-        if (d == Math.rint(d)) return "${String.format(java.util.Locale.US, '%,d', (long) d)} KB"
-        return "${String.format(java.util.Locale.US, '%,.1f', d)} KB"
+        if (Double.isNaN(d) || Double.isInfinite(d) || d < 0.0d) return null
+        return d
     } catch (Exception ignored) {
-        return "--"
+        return null
     }
 }
 
@@ -484,7 +496,9 @@ void nightlyGzipCleanup() {
                             if (columnarJson) {
                                 payloadBytes = columnarJson.getBytes("UTF-8")
                             }
-                        } catch (Exception ignored) {}
+                        } catch (Exception colEx) {
+                            debugLog("nightlyGzipCleanup columnar conversion fallback for ${fName}: ${colEx.message}")
+                        }
                         byte[] compressed = gzipCompressBytes(payloadBytes)
                         if (compressed && compressed.length > 0) {
                             Boolean uploaded = writeHubFileDirect(gzJsonName, compressed)
@@ -786,7 +800,7 @@ Map buildSparseMetricRecord(Map obj, Boolean filterDisabled = false) {
         Number v = compactMetricNum(obj.tp != null ? obj.tp : obj.temp, 1)
         if (v != 0) rec.tp = v
     }
-    String annStr = (obj.a ?: obj.annotation ?: "").toString().replaceAll(/[\r\n<>]/, "").take(160)
+    String annStr = UNSAFE_LABEL_CHARS_PATTERN.matcher((obj.a ?: obj.annotation ?: "").toString()).replaceAll("").take(160)
     if (annStr) {
         rec.a = annStr
     }
@@ -944,7 +958,7 @@ def handleApiUploadMetricFile() {
         String fContent = reqData?.content as String
 
         if (!isMetricFilename(fName) || fContent == null || fContent.length() > 10485760) {
-            log.warn("[Hub Metric Graphing] Rejected upload for invalid filename or oversized payload: ${fName}")
+            warnLog("Rejected upload for invalid filename or oversized payload: ${sanitizeFilenameForLog(fName)}")
             return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Invalid metric file or size limit exceeded"]))
         }
 
@@ -1007,7 +1021,7 @@ def handleApiUploadMetricFile() {
         }
         return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: ok, dataRevision: getDataRevision()]))
     } catch (Exception e) {
-        log.error("handleApiUploadMetricFile exception: ${e.message}")
+        errorLog("handleApiUploadMetricFile exception: ${e.message}")
     }
     return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false]))
 }
@@ -1053,16 +1067,19 @@ Long parseIsoTimestampToEpoch(String tsStr) {
     if (!s) return null
     try {
         String norm = s
-        if (norm ==~ /^\d{4}-\d{2}-\d{2}$/) {
+        if (norm ==~ ISO_DATE_ONLY_PATTERN) {
             norm = "${norm}T00:00:00.000+0000"
-        } else if (norm ==~ /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}([+-]\d{4}|Z)$/) {
-            norm = norm.replaceFirst(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})([+-]\d{4}|Z)$/, '$1.000$2')
+        } else {
+            java.util.regex.Matcher mTz = ISO_SEC_TZ_PATTERN.matcher(norm)
+            if (mTz.matches()) {
+                norm = "${mTz.group(1)}.000${mTz.group(2)}"
+            }
         }
         Date d = toDateTime(norm)
         if (d != null && d.time > 0L) return d.time
     } catch (Exception ignored) {}
     try {
-        java.util.regex.Matcher m = (s =~ /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:?\d{2})?)?$/)
+        java.util.regex.Matcher m = ISO_FULL_PARSE_PATTERN.matcher(s)
         if (m.matches()) {
             int y = m.group(1) as Integer
             int mo = m.group(2) as Integer
@@ -1127,7 +1144,7 @@ Map importHistoricalEventsRetroactively() {
                 importedCount      : 0,
                 daysUpdated        : 0,
                 noMetricFiles      : true,
-                weeklyStorage      : formatWeeklyStorageConsumption(),
+                weeklyStorageKb    : getWeeklyStorageConsumptionKb(),
                 clientPendingByDate: [:]
             ]
         }
@@ -1271,7 +1288,7 @@ Map importHistoricalEventsRetroactively() {
                 importedCount      : 0,
                 daysUpdated        : 0,
                 noMetricFiles      : false,
-                weeklyStorage      : formatWeeklyStorageConsumption(),
+                weeklyStorageKb    : getWeeklyStorageConsumptionKb(),
                 clientPendingByDate: [:]
             ]
         }
@@ -1405,7 +1422,7 @@ Map importHistoricalEventsRetroactively() {
             daysUpdated        : daysUpdated,
             noMetricFiles      : false,
             dataRevision       : getDataRevision(),
-            weeklyStorage      : formatWeeklyStorageConsumption(),
+            weeklyStorageKb    : getWeeklyStorageConsumptionKb(),
             clientPendingByDate: clientPendingByDate
         ]
     } finally {
@@ -1430,7 +1447,7 @@ def handleApiImportHistoricalEvents() {
             daysUpdated        : (res.daysUpdated ?: 0),
             noMetricFiles      : (res.noMetricFiles == true),
             dataRevision       : (res.dataRevision ?: getDataRevision()),
-            weeklyStorage      : (res.weeklyStorage ?: "--"),
+            weeklyStorageKb    : res.weeklyStorageKb,
             clientPendingByDate: (res.clientPendingByDate ?: [:])
         ]))
     } catch (Exception e) {

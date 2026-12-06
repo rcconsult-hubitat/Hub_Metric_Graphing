@@ -1,12 +1,12 @@
 {
   "packageName": "Hub Metric Graphing",
   "author": "Rasmus Christiansen",
-  "version": "1.2.0",
-  "minimumHEVersion": "2.3.9",
-  "dateReleased": "2026-12-04",
+  "version": "1.2.1",
+  "minimumHEVersion": "2.4.0",
+  "dateReleased": "2026-12-06",
   "licenseFile": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/LICENSE",
   "documentationLink": "https://github.com/rcconsult-hubitat/Hub_Metric_Graphing#readme",
-  "releaseNotes": "v1.2.0: Added one-click dashboard pause/resume, an interactive Overview & Quick Guide with inline (?) help popups, one-click back navigation from Graphs, nested Graph Settings sections, weekly storage usage estimates, and faster page loading and compilation.",
+  "releaseNotes": "v1.2.1: Aligned temperatures (°C/°F) and timestamps (12h/24h) with your Hubitat hub settings, aligned dates and thousand/decimal separators with your browser locale, and refined 5 min. CPU Average (%), Gateway Ping, and Packet Loss graph scaling for clearer trend visibility.",
   "bundles": [
     {
       "id": "2b3c4d5e-2000-4b6c-9d0e-1f2a3b4c5d00",

@@ -44,7 +44,7 @@ Map mainPage(Map params = null) {
     Map liveMetrics = [
         freeOs: 0.0, cpuAvg: 0.0, totalJava: 0.0, freeJava: 0.0,
         directJava: 0.0, dbSize: 0.0, storageSize: 0.0, gatewayPing: 0.0,
-        packetLoss: 0.0, pingJitter: 0.0, uptime: 0, temp: 0.0, annotation: "", epoch: 0L, lastRead: "--"
+        packetLoss: 0.0, pingJitter: 0.0, uptime: 0, temp: 0.0, annotation: "", epoch: 0L
     ]
     try {
         liveMetrics = fetchCurrentMetricValues()
@@ -108,8 +108,8 @@ String renderTopCollectionProxyCard(Map<String, String> metricOptions = [:], Lis
     Integer filesCount = fileList ? (fileList.count { isMetricFilename(it) } as Integer) : 0
     String pollStr = "1 Minute"
     String retStr = (settings?.retentionDays != null ? settings.retentionDays : 365).toString()
-    String lastReadStr = (liveMetrics?.lastRead ?: "--").toString()
-    String weeklyStorageStr = formatWeeklyStorageConsumption()
+    String lastReadStr = "--"
+    String weeklyStorageStr = "--"
     String collBtnStateCls = paused ? "is-disabled" : "is-enabled"
     String collBtnTitle = paused ? "Data collection disabled - click to enable" : "Data collection enabled - click to disable"
     String collTitle = paused ? "Collection paused" : "Metrics tracked"
@@ -155,7 +155,7 @@ Map configPage(Map params = null) {
 
         section("Metrics to Collect") {
             paragraph """<div id="rcModernMetricSelector"></div>"""
-            METRIC_COLLECTION_CATALOG.each { Map m ->
+            getLocalizedMetricCollectionCatalog().each { Map m ->
                 input(
                     name: m.setting as String,
                     type: "bool",
@@ -238,6 +238,8 @@ window._rcMountMetricConfig_${STATIC_BUNDLE_VERSION} = function(boot) {
 var appId = String((boot && boot.appId) || '0');
 var metricCatalog = (boot && Array.isArray(boot.metricCatalog)) ? boot.metricCatalog : [];
 if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;
+if (boot && boot.hubTempScale) window._rcHubTempScale = boot.hubTempScale;
+if (boot && boot.hubTimeFormat) window._rcHubTimeFormat = boot.hubTimeFormat;
 var isMutating = false;
 function findNativeMetricCheckbox(settingName) {
 return document.querySelector('input[type="checkbox"][name="settings[' + settingName + ']"]') || document.querySelector('input[type="checkbox"][name="' + settingName + '"]') || document.getElementById('settings[' + settingName + ']');
@@ -391,7 +393,7 @@ var candHeadings = [];
 rawHeadings.forEach(function(h) {
 if (h.closest('.rc-header-card')) return;
 var txt = (h.textContent || '').trim();
-if (txt === 'Collection and Retention' || txt === 'Collection & Retention' || txt === 'Metrics to Collect' || txt === 'Graphs' || txt === 'Graph Views' || txt === 'Security & OAuth Token' || txt === 'Logging' || h.classList.contains('section-title') || h.classList.contains('mdl-card__title-text') || h.classList.contains('collapse-title')) {
+if (txt === 'Collection and Retention' || txt === 'Metrics to Collect' || txt === 'Graphs' || txt === 'Security & OAuth Token' || txt === 'Logging' || h.classList.contains('section-title') || h.classList.contains('mdl-card__title-text') || h.classList.contains('collapse-title')) {
 if (candHeadings.indexOf(h) === -1) candHeadings.push(h);
 }
 });
@@ -458,7 +460,24 @@ else { btn.classList.add('native-config-hidden'); btn.style.setProperty('display
 var proxyRegenBtn = document.getElementById('proxyRegenerateOAuthBtn');
 if (proxyRegenBtn && !proxyRegenBtn._hasRegenListener) {
 proxyRegenBtn._hasRegenListener = true;
-proxyRegenBtn.addEventListener('click', function(e) { e.preventDefault(); e.stopPropagation(); if (nativeRegenBtn) nativeRegenBtn.click(); });
+proxyRegenBtn.addEventListener('click', function(e) {
+e.preventDefault(); e.stopPropagation();
+if (!nativeRegenBtn) return;
+var m = document.getElementById('rcCfgRegenModal');
+if (!m) {
+m = document.createElement('div');
+m.id = 'rcCfgRegenModal';
+m.className = 'p-dialog-mask p-component-overlay p-component-overlay-enter rc-modal-overlay';
+m.innerHTML = '<div class="p-dialog p-component p-confirm-dialog hubitat-confirm-dialog" role="alertdialog" aria-modal="true" style="display:flex;flex-direction:column;pointer-events:auto;"><div class="p-dialog-header"><span class="p-dialog-title">Regenerate OAuth Token</span><div class="p-dialog-header-icons"><button id="rcCfgRegenClose" class="p-dialog-header-icon p-dialog-header-close p-link" aria-label="Close" type="button"><i class="fa-regular fa-xmark"></i></button></div></div><div class="p-dialog-content"><span class="fa-regular fa-triangle-exclamation p-confirm-dialog-icon"></span><span class="p-confirm-dialog-message">This will immediately revoke active OAuth tokens across this app and all child Graphs. Existing dashboard URLs will need to be updated. Continue?</span></div><div class="p-dialog-footer"><button id="rcCfgRegenNo" class="p-button p-component p-confirm-dialog-reject p-button-primary" type="button"><span class="p-button-label">Cancel</span></button><button id="rcCfgRegenYes" class="p-button p-component p-confirm-dialog-accept p-button-text" type="button"><span class="p-button-label">Regenerate</span></button></div></div>';
+document.body.appendChild(m);
+var cls = function() { m.classList.remove('rc-modal-open'); m.style.display = 'none'; };
+document.getElementById('rcCfgRegenClose').onclick = cls;
+document.getElementById('rcCfgRegenNo').onclick = cls;
+m.onclick = function(ev) { if (ev.target === m) cls(); };
+document.getElementById('rcCfgRegenYes').onclick = function() { cls(); if (nativeRegenBtn) nativeRegenBtn.click(); };
+}
+m.style.display = ''; m.classList.add('rc-modal-open');
+});
 }
 } finally { isMutating = false; }
 }
@@ -482,7 +501,7 @@ observer.observe(document.body, { childList: true, subtree: true });
 String renderConfigPageUi2Styles() {
     String appIdStr = app?.id ? app.id.toString() : "0"
     String tzId = ((location.timeZone ?: TimeZone.getDefault()).ID ?: "UTC").toString().replace("'", "")
-    List<Map> metricPickerItems = METRIC_COLLECTION_CATALOG.collect { Map m ->
+    List<Map> metricPickerItems = getLocalizedMetricCollectionCatalog().collect { Map m ->
         String sName = m.setting as String
         Boolean isSel = (settings == null || settings[sName] != false)
         [setting: sName, title: (m.title as String), icon: (m.icon as String), selected: isSel]
@@ -490,6 +509,8 @@ String renderConfigPageUi2Styles() {
     String bootJson = groovy.json.JsonOutput.toJson([
         appId        : appIdStr,
         hubTimeZone  : tzId,
+        hubTempScale : getHubTempScale(),
+        hubTimeFormat: getHubTimeFormat(),
         metricCatalog: metricPickerItems
     ]).replace("</script>", "<\\/script>")
     String mountFn = "_rcMountMetricConfig_${STATIC_BUNDLE_VERSION}"
@@ -798,29 +819,39 @@ triggerBtn.innerHTML = origHtml; if (saveBtn) saveBtn.disabled = false; if (save
 if (saveBtn) saveBtn.addEventListener('click', function(e) { if (e) { e.preventDefault(); e.stopPropagation(); } createSubApp(false, saveBtn); });
 if (saveOpenBtn) saveOpenBtn.addEventListener('click', function(e) { if (e) { e.preventDefault(); e.stopPropagation(); } createSubApp(true, saveOpenBtn); });
 },
+renderWeeklyStorage: function() {
+var kw = document.getElementById('headerWeeklyStorageVal');
+if (!kw) return;
+var kb = this.weeklyStorageKb;
+if (kb === null || kb === undefined || kb === '' || isNaN(kb) || Number(kb) < 0) { kw.textContent = '--'; return; }
+var numKb = Number(kb);
+kw.textContent = (numKb === 0 ? '0' : this.formatNumber(numKb, 1)) + ' KB';
+},
 renderAdvancedContent: function(metrics) {
 var self = this;
-var lastReadText = metrics.lastRead || '--';
+var ep = metrics && metrics.epoch ? Number(metrics.epoch) : 0;
+var lastReadText = ep > 0 ? self.formatEpochToHubTime(ep) : '--';
 var lastReadSpan = document.getElementById('lastReadVal');
 if (lastReadSpan) lastReadSpan.textContent = lastReadText;
 var headerLastReadSpan = document.getElementById('headerLastReadVal');
 if (headerLastReadSpan) headerLastReadSpan.textContent = lastReadText;
+self.renderWeeklyStorage();
 var liveAccEl = document.getElementById('advancedAccordion');
 if (liveAccEl && !liveAccEl.open) return;
 var contentEl = document.getElementById('advancedContent');
 if (!contentEl) return;
 var html = '<table class="w-full table-spacing-normal">';
-var labels = { cpuAvg: '5m CPU avg', dbSize: 'Database Size', directJava: 'Direct Java', freeJava: 'Free Java', freeOs: 'Free OS', gatewayPing: 'Gateway Ping', uptime: 'Hub Uptime', storageSize: 'Local Storage', packetLoss: 'Packet Loss', pingJitter: 'Ping Jitter', temp: 'Temperature', totalJava: 'Total Java' };
-var sortedKeys = Object.keys(labels).filter(function(k) { return metrics[k] !== undefined; }).sort(function(a, b) {
+var labels = { cpuAvg: '5 min. CPU Average (%)', dbSize: 'Database Size', directJava: 'Direct Java', freeJava: 'Free Java', freeOs: 'Free OS', gatewayPing: 'Gateway Ping', uptime: 'Hub Uptime', storageSize: 'Local Storage', packetLoss: 'Packet Loss', pingJitter: 'Ping Jitter', temp: 'Temperature', totalJava: 'Total Java' };
+var sortedKeys = Object.keys(labels).filter(function(k) { return metrics && metrics[k] !== undefined; }).sort(function(a, b) {
 return labels[a].localeCompare(labels[b], undefined, { numeric: true, sensitivity: 'base' });
 });
 sortedKeys.forEach(function(k) {
-var val = metrics[k], displayVal = val;
+var val = metrics[k], displayVal = self.formatNumber(val);
 if (k === 'freeOs' || k === 'totalJava' || k === 'freeJava' || k === 'directJava' || k === 'dbSize' || k === 'storageSize') displayVal = self.formatNumber(val) + ' MB';
 else if (k === 'gatewayPing' || k === 'pingJitter') displayVal = self.formatNumber(val) + ' ms';
 else if (k === 'packetLoss') displayVal = self.formatNumber(val) + ' %';
-else if (k === 'uptime') displayVal = self.formatNumber(val) + ' s (' + (val / 86400).toFixed(1) + ' days)';
-else if (k === 'temp') displayVal = val + ' °C';
+else if (k === 'uptime') displayVal = self.formatNumber(val) + ' s (' + self.formatNumber(Number(val || 0) / 86400, 1) + ' days)';
+else if (k === 'temp') displayVal = self.formatNumber(self.toDisplayMetricValue ? self.toDisplayMetricValue('temp', val) : val) + ' ' + (self.getTempUnitLabel ? self.getTempUnitLabel() : '°C');
 html += '<tr class="py-1"><td class="py-1 px-3 border-round-xl bg-hubitat-neutral-10" style="overflow-wrap: anywhere;"><div class="flex align-items-center justify-content-between gap-3"><span class="font-semibold flex align-items-center gap-2 text-900"><i class="fa-regular ' + self.getDefaultIcon(k) + ' text-600 fa-fw"></i><span>' + escapeHtml(labels[k]) + '</span></span><span class="text-right">' + escapeHtml(displayVal) + '</span></div></td></tr>';
 });
 contentEl.innerHTML = html + '</table>';
@@ -938,12 +969,20 @@ if (colName === 'epoch' || colName === 'e') row.epoch = Number(colVal);
 else if (colName === 'timestamp' || colName === 'time' || colName === 't') row.time = colVal;
 else if (colName === 'annotation' || colName === 'a') row.annotation = colVal ? colVal.trim() : '';
 else {
-var matchedKey = null;
+var matchedKey = null, importFromF = false;
+if (colName === 'temperaturec' || colName === 'hubtemperaturec') { matchedKey = 'temp'; }
+else if (colName === 'temperaturef' || colName === 'hubtemperaturef') { matchedKey = 'temp'; importFromF = true; }
+else {
 Object.keys(self.metricOptions).forEach(function(k) {
 var titleClean = (self.metricOptions[k] || k).toLowerCase().replace(/[^a-z0-9]/g, '');
-if (colName === k.toLowerCase() || colName === titleClean) matchedKey = k;
+if (colName === k.toLowerCase() || colName === titleClean) { matchedKey = k; if (k === 'temp' && colName === 'temperaturef') importFromF = true; }
 });
-if (matchedKey) row[matchedKey] = colVal !== '' && !isNaN(colVal) ? Number(colVal) : colVal;
+}
+if (matchedKey) {
+var numParsed = (colVal !== '' && !isNaN(colVal)) ? Number(colVal) : colVal;
+if (matchedKey === 'temp' && importFromF && typeof numParsed === 'number') numParsed = Number(((numParsed - 32) * 5 / 9).toFixed(1));
+row[matchedKey] = numParsed;
+}
 }
 }
 var norm = self.normalizePoint(row);
@@ -1003,7 +1042,7 @@ var csvContent = header + ',Annotation\\n';
 for (var i = 0; i < self.loadedDataPoints.length; i++) {
 var row = self.loadedDataPoints[i], line = Number(row.epoch || 0) + ',' + quoteCsvCell(row.time || '');
 allMetricKeys.forEach(function(k) {
-var val = row[k] !== undefined && row[k] !== null ? Number(row[k]) : '';
+var val = (row[k] !== undefined && row[k] !== null) ? (self.toDisplayMetricValue ? self.toDisplayMetricValue(k, row[k]) : Number(row[k])) : '';
 line += ',' + (isNaN(val) ? '' : val);
 });
 line += ',' + quoteCsvCell((row.annotation && typeof row.annotation === 'string') ? row.annotation : '');
@@ -1128,8 +1167,7 @@ self.loadedDataPoints = [];
 window._rcDateFileCache = {};
 if (data.dataRevision) self.dataRevision = Number(data.dataRevision) || ((self.dataRevision || 1) + 1);
 else if (daysUpdated > 0) self.dataRevision = (Number(self.dataRevision) || 1) + 1;
-var kw = document.getElementById('headerWeeklyStorageVal');
-if (kw && data.weeklyStorage) kw.textContent = String(data.weeklyStorage);
+if (data.weeklyStorageKb !== undefined) { self.weeklyStorageKb = data.weeklyStorageKb; if (self.renderWeeklyStorage) self.renderWeeklyStorage(); }
 var countFmt = self.formatNumber ? self.formatNumber(count) : String(count);
 if (data.noMetricFiles && (!self.availableDates || self.availableDates.length === 0)) {
 if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-circle-info';

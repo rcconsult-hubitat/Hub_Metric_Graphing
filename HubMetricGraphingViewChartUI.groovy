@@ -148,7 +148,9 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             var lastPt = rawLen > 0 ? rawPts[rawLen - 1] : null;
             var lastEp = lastPt ? (lastPt.epoch || 0) : 0;
             var lastVal = (lastPt && lastPt[k] !== undefined && lastPt[k] !== null) ? String(lastPt[k]) : '';
-            var cacheSig = gran + '|' + rawLen + '|' + firstEp + '|' + lastEp + '|' + lastVal;
+            var scaleTag = (k === 'temp' && self.isFahrenheitScale && self.isFahrenheitScale()) ? 'F' : 'C';
+            var tfTag = String(self.hubTimeFormat || window._rcHubTimeFormat || '24');
+            var cacheSig = gran + '|' + scaleTag + '|' + tfTag + '|' + rawLen + '|' + firstEp + '|' + lastEp + '|' + lastVal;
             if (!self._seriesCache) self._seriesCache = {};
             var hit = self._seriesCache[k];
             if (hit && hit.sig === cacheSig) {
@@ -160,7 +162,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             var maxVal = null, minVal = null, sumVal = 0;
             for (var i = 0; i < wLen; i++) {
                 var rawV = workingPoints[i][k];
-                var numV = (rawV !== undefined && rawV !== null) ? Number(rawV) : 0;
+                var numV = self.toDisplayMetricValue ? self.toDisplayMetricValue(k, rawV) : ((rawV !== undefined && rawV !== null) ? Number(rawV) : 0);
                 allRawValues[i] = numV;
                 if (i === 0) {
                     maxVal = numV;
@@ -616,15 +618,21 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 self.chartInstances = {};
                 active.forEach(function(k) {
                     var workingPts = self.getGranularPoints(self.loadedDataPoints, k);
-                    var rawVals = workingPts.map(function(d) { return (d[k] !== undefined && d[k] !== null) ? Number(d[k]) : 0; });
                     var maxEl = document.getElementById('badgeMax_' + k);
                     var minEl = document.getElementById('badgeMin_' + k);
                     var avgEl = document.getElementById('badgeAvg_' + k);
-                    if (rawVals.length > 0) {
-                        var sumV = rawVals.reduce(function(a, b) { return a + b; }, 0);
-                        if (maxEl) maxEl.textContent = self.formatNumber(Math.max.apply(null, rawVals));
-                        if (minEl) minEl.textContent = self.formatNumber(Math.min.apply(null, rawVals));
-                        if (avgEl) avgEl.textContent = self.formatNumber(sumV / rawVals.length);
+                    if (workingPts.length > 0) {
+                        var firstV = self.toDisplayMetricValue ? self.toDisplayMetricValue(k, workingPts[0][k]) : Number(workingPts[0][k] || 0);
+                        var hiV = firstV, loV = firstV, sumV = firstV;
+                        for (var rIdx = 1; rIdx < workingPts.length; rIdx++) {
+                            var curV = self.toDisplayMetricValue ? self.toDisplayMetricValue(k, workingPts[rIdx][k]) : Number(workingPts[rIdx][k] || 0);
+                            if (curV > hiV) hiV = curV;
+                            if (curV < loV) loV = curV;
+                            sumV += curV;
+                        }
+                        if (maxEl) maxEl.textContent = self.formatNumber(hiV);
+                        if (minEl) minEl.textContent = self.formatNumber(loV);
+                        if (avgEl) avgEl.textContent = self.formatNumber(sumV / workingPts.length);
                     } else {
                         if (maxEl) maxEl.textContent = '--';
                         if (minEl) minEl.textContent = '--';
@@ -895,13 +903,15 @@ String getDashboardChartJs(Boolean isStandalone = false) {
 String getChildStandaloneBundleJs() {
     String modeSuffix = (parent?.getModeAnnotationCatalogEntries()?.keySet()?.join("_") ?: "")
     return getCachedChildStaticString("childStandaloneBundleJs_${modeSuffix}") {
-        Map pBoot = parent?.getSubAppBootstrapData(null, null) ?: [:]
+        Map pBoot = parent?.getChildSharedJsBlocks() ?: [:]
         StringBuilder b = new StringBuilder(32768)
         b.append(pBoot.jsPrelude ?: "")
         b.append("\n")
         b.append(getSubAppJsPrelude())
         b.append("\nwindow._rcMountMetricStandalone_${CHILD_STATIC_VERSION} = function(boot) {\n")
         b.append("if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;\n")
+        b.append("if (boot && boot.hubTempScale) window._rcHubTempScale = boot.hubTempScale;\n")
+        b.append("if (boot && boot.hubTimeFormat) window._rcHubTimeFormat = boot.hubTimeFormat;\n")
         b.append(stripLibraryMarkers("""
                 var StandaloneApp = Object.assign({
                     dataRevision: 1,
@@ -978,6 +988,8 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
     Boolean includeZoom = (savedConfigMap?.zoom?.toString() == "true" || params?.zoom?.toString() == "true")
     Integer dataRev = (boot.dataRevision ?: 1) as Integer
     String hubTz = (boot.hubTimeZone ?: "UTC").toString()
+    String hubTempScale = (boot.hubTempScale ?: "C").toString()
+    String hubTimeFormat = (boot.hubTimeFormat ?: "24").toString()
     String childIdStr = app.id.toString()
     String childTokenStr = (state.accessToken ?: params?.access_token ?: "").toString()
     String tokenEnc = URLEncoder.encode(childTokenStr, "UTF-8")
@@ -988,6 +1000,8 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
     String bootJson = groovy.json.JsonOutput.toJson([
         parentId          : (boot.parentId ?: "").toString(),
         hubTimeZone       : hubTz,
+        hubTempScale      : hubTempScale,
+        hubTimeFormat     : hubTimeFormat,
         dataRevision      : dataRev,
         queryTokenEnc     : tokenEnc,
         apiFilePath       : apiFilePath,
@@ -1002,7 +1016,7 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
         collectionDisabled: collectionDisabled
     ]).replace("</script>", "<\\/script>")
 
-    String parentStaticVer = (boot.staticVersion ?: "v55").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v71").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricStandalone_${CHILD_STATIC_VERSION}"
     String relCssUrl = "api/asset?k=child_css&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&access_token=${tokenEnc}"
@@ -1048,13 +1062,15 @@ ${getSharedChartPreloadLinks(includeZoom)}"""))
 String getChildSvgBundleJs() {
     String modeSuffix = (parent?.getModeAnnotationCatalogEntries()?.keySet()?.join("_") ?: "")
     return getCachedChildStaticString("childSvgBundleJs_${modeSuffix}") {
-        Map pBoot = parent?.getSubAppBootstrapData(null, null) ?: [:]
+        Map pBoot = parent?.getChildSharedJsBlocks() ?: [:]
         StringBuilder b = new StringBuilder(32768)
         b.append(pBoot.jsPrelude ?: "")
         b.append("\n")
         b.append(getSubAppJsPrelude())
         b.append("\nwindow._rcMountMetricSvg_${CHILD_STATIC_VERSION} = function(boot) {\n")
         b.append("if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;\n")
+        b.append("if (boot && boot.hubTempScale) window._rcHubTempScale = boot.hubTempScale;\n")
+        b.append("if (boot && boot.hubTimeFormat) window._rcHubTimeFormat = boot.hubTimeFormat;\n")
         b.append(stripLibraryMarkers("""
                 var SvgExportApp = Object.assign({
                     dataRevision: 1,
@@ -1125,14 +1141,17 @@ String getChildSvgBundleJs() {
 
                         var cardW = (colsCount === 1) ? 800 : ((colsCount === 2) ? 580 : 480);
                         var cardH = 400;
-                        var hRaw = String(self.customHeight || '').trim();
-                        if (/%\$/.test(hRaw)) {
+                        var hRaw = String(self.customHeight || '').trim().toLowerCase();
+                        if (hRaw.slice(-1) === '%' || hRaw.slice(-2) === 'vh') {
                             var pctVal = Math.max(0, Math.min(100, parseFloat(hRaw) || 0));
                             if (pctVal <= 0) {
                                 container.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1" width="100%" height="0"></svg>';
                                 return;
                             }
                             cardH = Math.max(100, Math.round(760 * (pctVal / 100)));
+                        } else if (hRaw.slice(-3) === 'rem' || hRaw.slice(-2) === 'em') {
+                            var emVal = Math.max(1, parseFloat(hRaw) || 20);
+                            cardH = Math.max(100, Math.min(10000, Math.round(emVal * 16)));
                         } else {
                             var parsedH = parseInt(hRaw, 10);
                             if (!isNaN(parsedH) && parsedH >= 100) {
@@ -1172,20 +1191,25 @@ String getChildSvgBundleJs() {
                             var displayLabel = (self.metricCustomLabels && self.metricCustomLabels[k] !== undefined && self.metricCustomLabels[k].trim() !== '') ? self.metricCustomLabels[k] : defaultLabel;
 
                             var workingPoints = self.getGranularPoints(self.loadedDataPoints, k);
-                            var allRawValues = workingPoints.map(function(d) { return (d[k] !== undefined && d[k] !== null) ? Number(d[k]) : 0; });
+                            var allRawValues = new Array(workingPoints.length);
+                            var maxVal = 0, minVal = 0, sumVal = 0;
+                            for (var wIdx = 0; wIdx < workingPoints.length; wIdx++) {
+                                var dispV = self.toDisplayMetricValue ? self.toDisplayMetricValue(k, workingPoints[wIdx][k]) : ((workingPoints[wIdx][k] !== undefined && workingPoints[wIdx][k] !== null) ? Number(workingPoints[wIdx][k]) : 0);
+                                allRawValues[wIdx] = dispV;
+                                if (wIdx === 0) { maxVal = dispV; minVal = dispV; }
+                                else { if (dispV > maxVal) maxVal = dispV; if (dispV < minVal) minVal = dispV; }
+                                sumVal += dispV;
+                            }
 
                             var statsSubtitle = '';
                             if (displayBadges && allRawValues.length > 0) {
-                                var maxVal = Math.max.apply(null, allRawValues);
-                                var minVal = Math.min.apply(null, allRawValues);
-                                var sumVal = allRawValues.reduce(function(a, b) { return a + b; }, 0);
                                 var avgVal = sumVal / allRawValues.length;
                                 statsSubtitle = 'Max: ' + self.formatNumber(maxVal) + '   |   Min: ' + self.formatNumber(minVal) + '   |   Avg: ' + self.formatNumber(avgVal);
                             }
 
                             var labels, plotValues, finalRenderedPoints;
                             if (workingPoints.length > 1000) {
-                                var structuredData = workingPoints.map(function(d, pIdx) { return { x: pIdx, y: (d[k] !== undefined && d[k] !== null) ? Number(d[k]) : 0, rawTime: d.time, epoch: d.epoch }; });
+                                var structuredData = workingPoints.map(function(d, pIdx) { return { x: pIdx, y: allRawValues[pIdx], rawTime: d.time, epoch: d.epoch }; });
                                 var decimated = self.lttbDownsample(structuredData, 1000);
                                 labels = decimated.map(function(d) { return d.rawTime || ''; });
                                 plotValues = decimated.map(function(d) { return d.y; });
@@ -1302,6 +1326,8 @@ String generateSvgHtml(Map savedConfigMap = null) {
     Boolean collectionDisabled = (boot.collectionDisabled == true)
     Integer dataRev = (boot.dataRevision ?: 1) as Integer
     String hubTz = (boot.hubTimeZone ?: "UTC").toString()
+    String hubTempScale = (boot.hubTempScale ?: "C").toString()
+    String hubTimeFormat = (boot.hubTimeFormat ?: "24").toString()
     String childIdStr = app.id.toString()
     String childTokenStr = (state.accessToken ?: params?.access_token ?: "").toString()
     String tokenEnc = URLEncoder.encode(childTokenStr, "UTF-8")
@@ -1312,6 +1338,8 @@ String generateSvgHtml(Map savedConfigMap = null) {
     String bootJson = groovy.json.JsonOutput.toJson([
         parentId          : (boot.parentId ?: "").toString(),
         hubTimeZone       : hubTz,
+        hubTempScale      : hubTempScale,
+        hubTimeFormat     : hubTimeFormat,
         dataRevision      : dataRev,
         queryTokenEnc     : tokenEnc,
         apiFilePath       : apiFilePath,
@@ -1326,7 +1354,7 @@ String generateSvgHtml(Map savedConfigMap = null) {
         collectionDisabled: collectionDisabled
     ]).replace("</script>", "<\\/script>")
 
-    String parentStaticVer = (boot.staticVersion ?: "v55").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v71").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricSvg_${CHILD_STATIC_VERSION}"
     String relJsUrl = "api/asset?k=svg_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
@@ -1336,6 +1364,7 @@ String generateSvgHtml(Map savedConfigMap = null) {
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="same-origin">
 <title>Hubitat Metric SVG Export</title>
 ${getSharedChartPreloadLinks(false)}
 <style>

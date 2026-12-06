@@ -12,7 +12,11 @@ String getSharedUi2HeadLinks() {
 
 String getSharedJsPrelude() {
     String tzId = ((location.timeZone ?: TimeZone.getDefault()).ID ?: "UTC").toString().replace("'", "")
+    String tempScale = getHubTempScale()
+    String timeFmt = getHubTimeFormat()
     return stripLibraryMarkers("""window._rcHubTimeZone = '${tzId}';
+window._rcHubTempScale = '${tempScale}';
+window._rcHubTimeFormat = '${timeFmt}';
 function escapeHtml(str) { if (!str) return ''; return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
 window.initHubitatPrimeSwitches = function(rootEl) {
 var root = rootEl || document;
@@ -183,7 +187,7 @@ document.body.appendChild(portal);
 return portal;
 }
 function posPortal(trig, src) {
-var p = ensurePortal(), isTop = trig.classList.contains('rc-topbar-help-trigger') || src.classList.contains('rc-topbar-help-popup'), maxW = isTop ? 460 : (src.classList.contains('rc-smoothing-help-popup') ? 380 : 340);
+var p = ensurePortal(), isTop = trig.classList.contains('rc-topbar-help-trigger') || src.classList.contains('rc-topbar-help-popup'), maxW = isTop ? 460 : 340;
 p.style.width = Math.min(maxW, Math.max(220, window.innerWidth - 24)) + 'px';
 p.style.visibility = 'hidden'; p.style.display = 'block';
 var pr = p.getBoundingClientRect(), tr = trig.getBoundingClientRect();
@@ -263,8 +267,6 @@ String getSharedCssBlock() {
         #subAppMgmtAccordion > .p-card-body { padding: 1.25rem !important; }
         .reliability-healthy-icon { background-color: color-mix(in srgb, var(--green-500, #22c55e) 15%, transparent); color: var(--green-700, #15803d); }
         [data-theme="dark"] .reliability-healthy-icon, [data-hubitat-theme="dark"] .reliability-healthy-icon { background-color: color-mix(in srgb, var(--green-400, #4ade80) 20%, transparent); color: var(--green-400, #4ade80); }
-        .reliability-attention-icon { background-color: color-mix(in srgb, var(--red-500, #ef4444) 15%, transparent); color: var(--red-700, #b91c1c); }
-        [data-theme="dark"] .reliability-attention-icon, [data-hubitat-theme="dark"] .reliability-attention-icon { background-color: color-mix(in srgb, var(--red-400, #f87171) 20%, transparent); color: var(--red-400, #f87171); }
         .rc-modal-overlay { position: fixed; inset: 0; height: 100%; width: 100%; left: 0; top: 0; display: none; align-items: center; justify-content: center; z-index: 100000; pointer-events: auto; }
         .rc-modal-overlay.rc-modal-open { display: flex !important; }
         .rc-app-enable-btn { border: 1.5px solid transparent; padding: 0; margin: 0; cursor: pointer; outline: none; transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.12s ease; }
@@ -310,6 +312,8 @@ String getParentDashboardBundleJs() {
         b.append(getSharedJsPrelude())
         b.append("\nwindow._rcMountParentDashboard_${STATIC_BUNDLE_VERSION} = function(boot) {\n")
         b.append("if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;\n")
+        b.append("if (boot && boot.hubTempScale) window._rcHubTempScale = boot.hubTempScale;\n")
+        b.append("if (boot && boot.hubTimeFormat) window._rcHubTimeFormat = boot.hubTimeFormat;\n")
         b.append(stripLibraryMarkers("""
         var DashboardApp = Object.assign({
             appId: '0',
@@ -320,7 +324,6 @@ String getParentDashboardBundleJs() {
             currentPreset: 'custom',
             currentFromDate: '',
             currentToDate: '',
-            storageKey: function(key) { return 'rc_' + this.appId + '_' + key; },
             init: function() {
                 var self = this;
                 var liveAccEl = document.getElementById('advancedAccordion');
@@ -396,6 +399,9 @@ String renderBottomAccordionsHtml(Map<String, String> metricOptions, List<String
         appId                     : appIdStr,
         parentId                  : appIdStr,
         hubTimeZone               : tzId,
+        hubTempScale              : getHubTempScale(),
+        hubTimeFormat             : getHubTimeFormat(),
+        weeklyStorageKb           : getWeeklyStorageConsumptionKb(),
         isParentMainPage          : true,
         installCommitted          : (state.installCommitted == true),
         dataRevision              : dataRev,
@@ -442,8 +448,8 @@ String getSharedDataAndLiveJs() {
     String modeCacheSuffix = modeEntries.keySet().join("_")
     return getCachedStaticString("sharedDataAndLiveJs_${modeCacheSuffix}") {
         String modeCatalogLines = modeEntries.collect { String k, Map v ->
-            String safeLbl = v.label.toString().replace("\\", "\\\\").replace("'", "\\'")
-            "${k}: { label: '${safeLbl}', color: '${v.color}', icon: '${v.icon}' }"
+            String safeLblJson = groovy.json.JsonOutput.toJson(UNSAFE_LABEL_CHARS_PATTERN.matcher(v.label.toString()).replaceAll("")).replace("</script>", "<\\/script>")
+            "${k}: { label: ${safeLblJson}, color: '${v.color}', icon: '${v.icon}' }"
         }.join(",\n")
         String modeCatalogSuffix = modeCatalogLines ? ",\n${modeCatalogLines}" : ""
         stripLibraryMarkers("""
@@ -491,15 +497,51 @@ offsetMs = asUtc - (Math.floor(epochMs / 1000) * 1000);
 this._tzOffsetCache[hourKey] = offsetMs;
 return offsetMs;
 },
+isBrowserDayFirst: function() {
+if (this._isDayFirst !== undefined) return this._isDayFirst;
+var dayFirst = false;
+try {
+if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+var parts = new Intl.DateTimeFormat(undefined, { month: '2-digit', day: '2-digit' }).formatToParts(new Date(2026, 0, 25));
+for (var i = 0; i < parts.length; i++) {
+if (parts[i].type === 'day') { dayFirst = true; break; }
+if (parts[i].type === 'month') { dayFirst = false; break; }
+}
+}
+} catch (eDf) {}
+this._isDayFirst = dayFirst;
+return dayFirst;
+},
 formatEpochToHubTime: function(epochMs) {
 if (!epochMs) return '';
 var adj = new Date(epochMs + this.getHubTzOffsetMs(epochMs));
 var m = adj.getUTCMonth() + 1, d = adj.getUTCDate(), hh = adj.getUTCHours(), mm = adj.getUTCMinutes();
-return (m < 10 ? '0' + m : m) + '/' + (d < 10 ? '0' + d : d) + ' ' + (hh < 10 ? '0' + hh : hh) + ':' + (mm < 10 ? '0' + mm : mm);
+var mStr = (m < 10 ? '0' + m : String(m)), dStr = (d < 10 ? '0' + d : String(d));
+var datePart = this.isBrowserDayFirst() ? (dStr + '/' + mStr) : (mStr + '/' + dStr);
+var mmStr = (mm < 10 ? '0' + mm : String(mm));
+var tf = String(this.hubTimeFormat || window._rcHubTimeFormat || '24');
+if (tf === '12') {
+var suffix = hh >= 12 ? ' PM' : ' AM';
+var h12 = hh % 12; if (h12 === 0) h12 = 12;
+return datePart + ' ' + h12 + ':' + mmStr + suffix;
+}
+return datePart + ' ' + (hh < 10 ? '0' + hh : String(hh)) + ':' + mmStr;
 },
-formatNumber: function(num) {
+isFahrenheitScale: function() {
+return String(this.hubTempScale || window._rcHubTempScale || 'C').toUpperCase() === 'F';
+},
+getTempUnitLabel: function() {
+return this.isFahrenheitScale() ? '°F' : '°C';
+},
+toDisplayMetricValue: function(k, rawVal) {
+var n = (rawVal !== undefined && rawVal !== null && !isNaN(rawVal)) ? Number(rawVal) : 0;
+if (k === 'temp' && this.isFahrenheitScale()) return Number(((n * 9 / 5) + 32).toFixed(2));
+return n;
+},
+formatNumber: function(num, maxDecimals) {
 if (num === undefined || num === null || isNaN(num)) return '0';
-return Number(num).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+var maxD = (maxDecimals !== undefined) ? maxDecimals : 2;
+return Number(num).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: maxD });
 },
 getDefaultIcon: function(k) {
 var icons = { freeOs: 'fa-memory', cpuAvg: 'fa-microchip', totalJava: 'fa-layer-group', freeJava: 'fa-cubes', directJava: 'fa-cube', dbSize: 'fa-database', storageSize: 'fa-hard-drive', gatewayPing: 'fa-signal', packetLoss: 'fa-link-slash', pingJitter: 'fa-wave-pulse', uptime: 'fa-clock', temp: 'fa-temperature-half' };
@@ -750,7 +792,7 @@ var snap = await apiResp.json();
 if (snap && snap.success && snap.liveMetrics) {
 Object.assign(self.liveMetrics, snap.liveMetrics);
 if (self.renderAdvancedContent) self.renderAdvancedContent(self.liveMetrics);
-if (!self.isParentMainPage && self.onLivePointPolled) await self.onLivePointPolled(self.liveMetrics.lastRead || '--');
+if (!self.isParentMainPage && self.onLivePointPolled) await self.onLivePointPolled();
 return;
 }
 }
@@ -765,16 +807,14 @@ if (text && !self.isHtmlResponseText(text)) {
 var lines = text.trim().split('\\n');
 if (lines.length > 1) {
 var cols = lines[1].split(',');
-var rawReadStr = cols.length > 0 ? cols[0].trim() : self.liveMetrics.lastRead;
-var lastReadStr = rawReadStr ? rawReadStr.replace(/-/g, '/').replace(/^(\\d{2}\\/\\d{2}\\s+\\d{2}:\\d{2}):\\d{2}\$/, '\$1') : '--';
-if (cols.length > 0) self.liveMetrics.lastRead = lastReadStr;
+self.liveMetrics.epoch = Date.now();
 if (cols.length > 1 && !isNaN(cols[1])) self.liveMetrics.freeOs = Number((Number(cols[1])/1024.0).toFixed(2));
 if (cols.length > 2 && !isNaN(cols[2])) self.liveMetrics.cpuAvg = Number(Number(cols[2]).toFixed(2));
 if (cols.length > 3 && !isNaN(cols[3])) self.liveMetrics.totalJava = Number((Number(cols[3])/1024.0).toFixed(2));
 if (cols.length > 4 && !isNaN(cols[4])) self.liveMetrics.freeJava = Number((Number(cols[4])/1024.0).toFixed(2));
 if (cols.length > 5 && !isNaN(cols[5])) self.liveMetrics.directJava = Number((Number(cols[5])/1024.0).toFixed(2));
 if (self.renderAdvancedContent) self.renderAdvancedContent(self.liveMetrics);
-if (!self.isParentMainPage && self.onLivePointPolled) await self.onLivePointPolled(lastReadStr);
+if (!self.isParentMainPage && self.onLivePointPolled) await self.onLivePointPolled();
 }
 }
 }
@@ -801,7 +841,6 @@ var epoch = raw.epoch !== undefined ? Number(raw.epoch) : (raw.e !== undefined ?
 if (!epoch) return null;
 var pt = Object.create(this.getPointProto());
 pt.epoch = epoch;
-if (raw.time || raw.t) pt._t = String(raw.time || raw.t);
 var allow = this._activeAllowMap || null;
 if (!allow || allow.uptime) pt.uptime = raw.uptime !== undefined ? Number(raw.uptime) : (raw.u !== undefined ? Number(raw.u) : 0);
 if (!allow || allow.freeOs) pt.freeOs = raw.freeOs !== undefined ? Number(raw.freeOs) : (raw.fo !== undefined ? Number(raw.fo) : 0.0);
@@ -1005,15 +1044,15 @@ var pendingParsed = self.parseMetricContent(self.pendingLines.join('\\n'));
 for (var pIdx = 0; pIdx < pendingParsed.length; pIdx++) {
 var pPt = pendingParsed[pIdx], dup = false;
 for (var cIdx = Math.max(0, combined.length - 25); cIdx < combined.length; cIdx++) {
-if (combined[cIdx].epoch === pPt.epoch || (combined[cIdx]._t && pPt._t && combined[cIdx]._t === pPt._t)) { dup = true; break; }
+if (combined[cIdx].epoch === pPt.epoch) { dup = true; break; }
 }
 if (!dup) combined.push(pPt);
 }
 }
 self.loadedDataPoints = combined.filter(function(item) { return item && Number(item.epoch) > 0; }).sort(function(a, b) { return (a.epoch || 0) - (b.epoch || 0); });
-if (self.loadedDataPoints.length > 0 && self.liveMetrics && self.liveMetrics.lastRead === '--') {
+if (self.loadedDataPoints.length > 0 && self.liveMetrics && !Number(self.liveMetrics.epoch)) {
 var latestPt = self.loadedDataPoints[self.loadedDataPoints.length - 1];
-self.liveMetrics.lastRead = latestPt.time || '--';
+self.liveMetrics.epoch = latestPt.epoch || 0;
 ['freeOs','cpuAvg','totalJava','freeJava','directJava','dbSize','storageSize','gatewayPing','packetLoss','pingJitter','uptime','temp'].forEach(function(k) {
 if (latestPt[k] !== undefined) self.liveMetrics[k] = latestPt[k];
 });

@@ -4,10 +4,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 @Field static ConcurrentHashMap<String, String> CHILD_STATIC_CACHE = new ConcurrentHashMap<String, String>()
-@Field static final String CHILD_STATIC_VERSION = "v46"
+@Field static final String CHILD_STATIC_VERSION = "v49"
 @Field static final Pattern LIB_MARKER_PATTERN = ~/ \/\/ library marker [A-Za-z0-9_.:-]+, line \d+/
 @Field static final Pattern LINE_EDGE_WS_PATTERN = ~/(?m)^[ \t]+|[ \t]+$/
 @Field static final Pattern BLANK_LINES_PATTERN = ~/\r?\n(?:\r?\n)+/
+@Field static final Pattern HEIGHT_SETTING_PATTERN = ~/^(-?\d+(?:\.\d+)?)\s*(px|%|vh|rem|em)?$/
+@Field static final Pattern HEX_COLOR_PATTERN = ~/^#[0-9a-fA-F]{6}$/
+@Field static final Pattern MODE_KEY_PATTERN = ~/^mode_[a-z0-9_]+$/
+@Field static final Pattern ISO_DATE_PATTERN = ~/^\d{4}-\d{2}-\d{2}$/
+@Field static final Pattern UNSAFE_LABEL_CHARS_PATTERN = ~/[\r\n<>]/
+@Field static final Pattern LOG_TOKEN_REDACT_PATTERN = Pattern.compile('(?i)(access_token|editor_key|token|api_key|apikey|secret|password|authorization)=([^\\s&",;\']+)')
 
 definition(
     name: "Hub Metric Graphing Graph",
@@ -36,12 +42,30 @@ mappings {
     path("/api/live") { action: [GET: "handleApiGetLiveMetrics"] }
 }
 
+String sanitizeLogMessage(String msg) {
+    if (!msg) return ""
+    String clean = LOG_TOKEN_REDACT_PATTERN.matcher(msg).replaceAll('$1=[REDACTED]')
+    String curTok = state?.accessToken as String
+    if (curTok && clean.contains(curTok)) clean = clean.replace(curTok, "[REDACTED]")
+    String curEdKey = state?.editorKey as String
+    if (curEdKey && clean.contains(curEdKey)) clean = clean.replace(curEdKey, "[REDACTED]")
+    return clean
+}
+
 void debugLog(String msg) {
     try {
         if (parent?.isDebugEnabled()) {
-            log.debug("[${app.label ?: 'Hub Metric Graphing Graph'}] ${msg}")
+            log.debug("[${app.label ?: 'Hub Metric Graphing Graph'} #${app.id}] ${sanitizeLogMessage(msg)}")
         }
     } catch (Exception ignored) {}
+}
+
+void warnLog(String msg) {
+    log.warn("[${app.label ?: 'Hub Metric Graphing Graph'} #${app.id}] ${sanitizeLogMessage(msg)}")
+}
+
+void errorLog(String msg) {
+    log.error("[${app.label ?: 'Hub Metric Graphing Graph'} #${app.id}] ${sanitizeLogMessage(msg)}")
 }
 
 String stripLibraryMarkers(String s) {
@@ -63,7 +87,8 @@ String getCachedChildStaticString(String cacheKey, Closure<String> generator) {
         return cached
     }
     String compacted = compactStaticAsset(generator.call() ?: "")
-    String prefix = "${cacheKey}_"
+    int usIdx = cacheKey.indexOf("_")
+    String prefix = (usIdx > 0 && !cacheKey.startsWith("dashboardChartJs_")) ? cacheKey.substring(0, usIdx + 1) : "${cacheKey}_"
     CHILD_STATIC_CACHE.keySet().removeIf { String k -> k != null && k.startsWith(prefix) && k != versionedKey }
     CHILD_STATIC_CACHE.put(versionedKey, compacted)
     return compacted
@@ -82,18 +107,16 @@ void prewarmChildStaticCaches() {
         getChildEditorBundleJs()
         getChildStandaloneBundleJs()
         getChildSvgBundleJs()
-    } catch (Exception ignored) {}
+    } catch (Exception e) {
+        debugLog("prewarmChildStaticCaches skipped: ${e.message}")
+    }
 }
 
 String normalizeHeightSetting(def rawInput, String fallback = "320px") {
     String trimmed = (rawInput != null ? rawInput.toString() : "").trim()
     if (!trimmed) return fallback
-    def m = (trimmed =~ /^(-?\d+(?:\.\d+)?)\s*(px|%|vh|rem|em)?$/)
-    if (!m.matches()) {
-        def mCi = (trimmed.toLowerCase() =~ /^(-?\d+(?:\.\d+)?)\s*(px|%|vh|rem|em)?$/)
-        if (!mCi.matches()) return fallback
-        m = mCi
-    }
+    def m = HEIGHT_SETTING_PATTERN.matcher(trimmed.toLowerCase())
+    if (!m.matches()) return fallback
     double numVal = 320.0d
     try {
         numVal = Double.parseDouble(m.group(1))
@@ -172,7 +195,9 @@ void ensureToken() {
     if (!state.accessToken) {
         try {
             createAccessToken()
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            warnLog("Failed to generate OAuth token (verify OAuth is enabled on Hub Metric Graphing Graph in Apps Code): ${e.message}")
+        }
     }
     if (!state.editorKey) {
         state.editorKey = UUID.randomUUID().toString().replace("-", "")
@@ -185,7 +210,9 @@ void regenerateChildToken() {
         state.editorKey = UUID.randomUUID().toString().replace("-", "")
         createAccessToken()
         debugLog("Regenerated child OAuth token and editor key.")
-    } catch (Exception ignored) {}
+    } catch (Exception e) {
+        warnLog("Failed to regenerate child OAuth token: ${e.message}")
+    }
 }
 
 Map saveViewConfigFromParent(def reqData, Integer viewNum) {
@@ -215,8 +242,9 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     List<String> orderList = (rawOrder instanceof List)
         ? rawOrder.collect { it.toString().trim() }.findAll { validMetricKeys.contains(it) }
         : []
+    Set<String> seenOrder = new HashSet<String>(orderList)
     validMetricKeys.each { String k ->
-        if (!orderList.contains(k)) orderList << k
+        if (seenOrder.add(k)) orderList << k
     }
 
     Map<String, String> cleanColors = [:]
@@ -224,7 +252,7 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     rawColors.each { k, v ->
         String keyStr = k.toString().trim()
         String valStr = v.toString().trim()
-        if (validMetricKeys.contains(keyStr) && (valStr ==~ /^#[0-9a-fA-F]{6}$/)) {
+        if (validMetricKeys.contains(keyStr) && (valStr ==~ HEX_COLOR_PATTERN)) {
             cleanColors[keyStr] = valStr
         }
     }
@@ -233,7 +261,7 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     def rawLabels = (reqData?.labels instanceof Map) ? reqData.labels : (base.labels instanceof Map ? base.labels : [:])
     rawLabels.each { k, v ->
         String keyStr = k.toString().trim()
-        String valStr = v?.toString()?.replaceAll(/[\r\n<>]/, "")?.trim()?.take(60) ?: ""
+        String valStr = v?.toString()?.replaceAll(UNSAFE_LABEL_CHARS_PATTERN, "")?.trim()?.take(60) ?: ""
         if (validMetricKeys.contains(keyStr) && valStr) {
             cleanLabels[keyStr] = valStr
         }
@@ -248,7 +276,7 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     def rawAnnVis = (reqData?.annVis instanceof Map) ? reqData.annVis : (base.annVis instanceof Map ? base.annVis : [:])
     rawAnnVis.each { k, v ->
         String keyStr = k.toString().trim()
-        if (keyStr ==~ /^mode_[a-z0-9_]+$/) validAnnKeys.add(keyStr)
+        if (keyStr ==~ MODE_KEY_PATTERN) validAnnKeys.add(keyStr)
     }
     validAnnKeys.each { String ak ->
         cleanAnnVis[ak] = (rawAnnVis[ak] != null) ? (rawAnnVis[ak].toString() != "false" && rawAnnVis[ak] != false) : true
@@ -259,7 +287,7 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     rawAnnColors.each { k, v ->
         String keyStr = k.toString().trim()
         String valStr = v.toString().trim()
-        if ((validAnnKeys.contains(keyStr) || (keyStr ==~ /^mode_[a-z0-9_]+$/)) && (valStr ==~ /^#[0-9a-fA-F]{6}$/)) {
+        if ((validAnnKeys.contains(keyStr) || (keyStr ==~ MODE_KEY_PATTERN)) && (valStr ==~ HEX_COLOR_PATTERN)) {
             cleanAnnColors[keyStr] = valStr
         }
     }
@@ -268,8 +296,8 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     def rawAnnLabels = (reqData?.annLabels instanceof Map) ? reqData.annLabels : (base.annLabels instanceof Map ? base.annLabels : [:])
     rawAnnLabels.each { k, v ->
         String keyStr = k.toString().trim()
-        String valStr = v?.toString()?.replaceAll(/[\r\n<>]/, "")?.trim()?.take(60) ?: ""
-        if ((validAnnKeys.contains(keyStr) || (keyStr ==~ /^mode_[a-z0-9_]+$/)) && valStr) {
+        String valStr = v?.toString()?.replaceAll(UNSAFE_LABEL_CHARS_PATTERN, "")?.trim()?.take(60) ?: ""
+        if ((validAnnKeys.contains(keyStr) || (keyStr ==~ MODE_KEY_PATTERN)) && valStr) {
             cleanAnnLabels[keyStr] = valStr
         }
     }
@@ -283,7 +311,7 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     } catch (Exception ignored) {}
     String safeCols = Math.min(Math.max(parsedCols, 1), 10).toString()
 
-    String rawViewLabel = (reqData?.label != null ? reqData.label : base.label)?.toString()?.replaceAll(/[\r\n<>]/, "")?.trim()?.take(100)
+    String rawViewLabel = (reqData?.label != null ? reqData.label : base.label)?.toString()?.replaceAll(UNSAFE_LABEL_CHARS_PATTERN, "")?.trim()?.take(100)
     String finalLabel = rawViewLabel ?: "Graph #${viewNum}".take(100)
 
     return [
@@ -388,7 +416,7 @@ def handleApiUpdateConfig() {
             urls   : urls
         ]))
     } catch (Exception e) {
-        log.error("[Hub Metric Graphing Graph] handleApiUpdateConfig error: ${e.message}")
+        errorLog("handleApiUpdateConfig error: ${e.message}")
         return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Failed to update Graph configuration."]))
     }
 }
@@ -400,7 +428,7 @@ def handleApiGetMetricFile() {
     String dateStr = (params.date ?: "").toString().trim()
     TimeZone tz = location.timeZone ?: TimeZone.getDefault()
     String todayStr = new Date(now()).format("yyyy-MM-dd", tz)
-    Boolean isImm = Boolean.valueOf(dateStr && (dateStr ==~ /^\d{4}-\d{2}-\d{2}$/) && dateStr < todayStr)
+    Boolean isImm = Boolean.valueOf(dateStr && (dateStr ==~ ISO_DATE_PATTERN) && dateStr < todayStr)
     String text = parent?.readMetricFileTextForDate(dateStr) ?: ""
     Map<String, String> hdrs = (isImm && text)
         ? ["Cache-Control": "private, max-age=604800, immutable"]

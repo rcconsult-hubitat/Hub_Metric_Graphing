@@ -73,7 +73,7 @@ The **Metrics to Collect** section includes a Hubitat UI2 metric picker with a l
 | **Collection and Retention** | **Enable Data Collection** | `Enabled` | Master switch to start or pause background 1-minute metric polling and event capture while keeping historical data viewable. |
 | | **Poll Interval** | `1 Minute` *(fixed)* | Fixed at 1-minute resolution (~10 KB/day compressed) for consistent time-series alignment. |
 | | **Data Retention (Days)** | `365` | Number of days (`1` to `3650`) to retain daily `.json.gz` files in Hubitat File Manager before automatic nightly cleanup. |
-| **Metrics to Collect** | **5m CPU avg** | `Enabled` | 5-minute OS load average of the hub processor. |
+| **Metrics to Collect** | **5 min. CPU Average (%)** | `Enabled` | 5-minute OS load average of the hub processor. |
 | *(12-Metric UI2 Picker)* | **Database Size (MB / H2 Disk)** | `Enabled` | On-disk size of Hubitat's internal H2 database. |
 | | **Direct Java (MB)** | `Enabled` | Off-heap / Direct ByteBuffer memory used by the JVM and Netty I/O. |
 | | **Free Java (MB)** | `Enabled` | Unused memory inside the current JVM heap allocation. |
@@ -81,7 +81,7 @@ The **Metrics to Collect** section includes a Hubitat UI2 metric picker with a l
 | | **Gateway Packet Loss (%)** | `Enabled` | Percentage of lost ICMP packets to your LAN default gateway. |
 | | **Gateway Ping Jitter (ms)** | `Enabled` | Standard deviation (`mdev`/`stddev`) of gateway ping round-trip times. |
 | | **Gateway Ping Latency (ms)** | `Enabled` | Average ICMP round-trip latency from the hub to your LAN default gateway. |
-| | **Hub Temperature (°C)** | `Enabled` | Internal SoC/board temperature of the Hubitat hub. |
+| | **Hub Temperature (°C / °F)** | `Enabled` | Internal SoC/board temperature of the Hubitat hub (stored in canonical `°C` and displayed in `°C` or `°F` matching Hubitat Location settings). |
 | | **Hub Uptime (Seconds)** | `Enabled` | Continuous elapsed seconds since the last hub boot. |
 | | **Local Storage Utilization (MB)** | `Enabled` | Total space consumed in Hubitat local File Manager storage. |
 | | **Total Java (MB)** | `Enabled` | Allocated JVM heap size in megabytes. |
@@ -95,10 +95,10 @@ The **Metrics to Collect** section includes a Hubitat UI2 metric picker with a l
 - **Graph Management**:
   - View (with configuration summary pills, **Visible Graphs**, and **Event Annotations** summary per card), click to open, or **Delete** saved **Hub Metric Graphing Graph** instances.
   - Create a new Graph by entering an optional label and clicking **Save** or **Save and Open Graph**.
-- **Live Values**: Real-time table showing the latest sampled reading for every enabled metric.
+- **Live Values**: Real-time table showing the latest sampled reading for every enabled metric, formatted with your Hubitat `12h`/`24h` time format, `°C`/`°F` temperature scale, and browser-locale thousand/decimal markers.
 - **File Management**:
-  - **Export Metric Data**: Select any recorded `From` / `To` date range and download combined records as **JSON** or **CSV** (including event annotations).
-  - **Import Metric Data**: Upload external `.json` or `.csv` backups into Hubitat File Manager (merges by timestamp, overwriting duplicate timestamps with imported values).
+  - **Export Metric Data**: Select any recorded `From` / `To` date range and download combined records as **JSON** (canonical `°C`) or **CSV** (matching your hub's `°C`/`°F` unit header, including event annotations).
+  - **Import Metric Data**: Upload external `.json` or `.csv` backups into Hubitat File Manager (merges by timestamp and automatically normalizes `Temperature (°F)` CSV columns into canonical `°C`).
   - **Import Events Retroactively**: Scans Hubitat's Location Event log and local backup records to backfill past reboots, firmware updates, cloud backups/failures, local backups, mode changes, and Zigbee radio on/off events into existing daily metric files with live progress status (`✓ Backfilled X events (Y days)`). *(Note: Wi-Fi, Ethernet, Z-Wave, and Matter on/off events are recorded live going forward, as Hubitat does not retain historical timestamps for them.)*
   - **Hubitat File Manager**: Quick shortcut to `/hub/fileManager`.
   - **Reset Storage (`Clear All Data`)**: Confirmation-protected wipe of all `rc_hub_metrics_*` files and caches.
@@ -115,7 +115,7 @@ Each child Graph includes a top-bar **`←` Back to Hub Metric Graphing** button
 | **Graph Name** | Free text (up to 100 chars) | Auto-named | Updates the child app's label in Hubitat's **Apps** list and Graph headers. |
 | **Date Range** | `Latest Day`, `Latest Week`, `Latest Month`, `Latest Year`, `Specific Date Range...` | `Latest Month` | Time window of daily `.json` / `.json.gz` files to load and plot. |
 | **View Granularity** | `Raw (1m)`, `5-Minute Average`, `15-Minute Average`, `1-Hour Average` | `1-Hour Average` | Downsamples data over 5, 15, or 60-minute buckets to smooth noise and accelerate multi-month views. |
-| **Y-Axis Scaling** | `Full Range`, `Adjusted Range (±10%)` | `Adjusted Range (±10%)` | `Full Range` anchors the Y-axis at `0`; `Adjusted Range` zooms tightly (`±10%` padding) around visible min/max values to highlight subtle trends. |
+| **Y-Axis Scaling** | `Full Range`, `Adjusted Range (±10%)` | `Adjusted Range (±10%)` | `Full Range` anchors the Y-axis at `0` (`0.0–4.0` for CPU); `Adjusted Range` zooms `±10%` around visible min/max values with metric-aware step multiples (`0.1` CPU up to `4.0`, `1 ms` ping, `1%` packet loss). |
 | **Graph Titles** | `Show Titles`, `Hide Titles` | `Show Titles` | Toggles the header title above each metric card. |
 | **Min / Max / Avg Stats** | `Show Stats`, `Hide Stats` | `Show Stats` | Toggles the **Max**, **Min**, and **Avg** summary badges beneath each chart. |
 | **Crosshair / Synchronized Scrubbing** | `Enabled`, `Disabled` | `Enabled` | Draws a synchronized vertical time crosshair and simultaneous tooltips across all visible charts when hovering any graph. |
@@ -127,7 +127,7 @@ Each child Graph includes a top-bar **`←` Back to Hub Metric Graphing** button
 #### 2. Visible Graphs, Display Order & Interactive Features
 - **Direct Preview & List Drag-and-Drop**: Drag rows in the settings list—or drag the `⠿` handle in the upper-left corner of any rendered chart card directly inside **Preview**—to reorder graphs.
 - **Visibility, Custom Titles, Colors & Reset**: Toggle individual metrics per Graph, customize display titles and `#RRGGBB` colors, or click **Reset to Default**.
-- **Instant Auto-Save, Live Auto-Refresh & Smart Rendering**: Changes save automatically in the background; open Preview, Fullscreen, and SVG views poll new 1-minute readings live (pausing when the tab is hidden); ranges >1,000 points use peak-preserving **LTTB downsampling**; and `Graph Height` supports **Up / Down** arrow key accelerating steps.
+- **Instant Auto-Save, Live Auto-Refresh & Regional Formatting**: Changes save automatically in the background; open Preview, Fullscreen, and SVG views poll new 1-minute readings live (pausing when the tab is hidden), format temperatures (`°C`/`°F`), timestamps (`12h`/`24h`, `DD/MM` vs. `MM/DD`), and thousand/decimal separators to match your hub and browser locale, downsample ranges >1,000 points with peak-preserving **LTTB**, and support **Up / Down** arrow key steps on `Graph Height`.
 
 #### 3. Categorized Event Annotations
 - **Alphabetical Event Groups**: Event markers are grouped into **Backups**, **Hub Modes**, **Network**, **Radios**, and **System**, with paired switches, custom labels, custom `#RRGGBB` marker colors, and a one-click **Reset to Default** button.

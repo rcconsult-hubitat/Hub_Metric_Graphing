@@ -8,13 +8,19 @@ import java.util.zip.GZIPOutputStream
 @Field static ConcurrentHashMap<String, Map> MEMORY_CACHE = new ConcurrentHashMap<String, Map>()
 @Field static ConcurrentHashMap<String, List<String>> WRITE_BUFFER = new ConcurrentHashMap<String, List<String>>()
 @Field static ConcurrentHashMap<String, Map> BACKFILL_STATUS = new ConcurrentHashMap<String, Map>()
-@Field static final String STATIC_BUNDLE_VERSION = "v67"
+@Field static final String STATIC_BUNDLE_VERSION = "v71"
 @Field static final Pattern LIB_MARKER_PATTERN = ~/ \/\/ library marker [A-Za-z0-9_.:-]+, line \d+/
 @Field static final Pattern LINE_EDGE_WS_PATTERN = ~/(?m)^[ \t]+|[ \t]+$/
 @Field static final Pattern BLANK_LINES_PATTERN = ~/\r?\n(?:\r?\n)+/
 @Field static final Pattern METRIC_FILE_PATTERN = ~/^rc_hub_metrics_(\d{4}-\d{2}-\d{2})\.json(?:\.gz)?$/
 @Field static final Pattern ISO_DATE_ONLY_PATTERN = ~/^\d{4}-\d{2}-\d{2}$/
+@Field static final Pattern ISO_SEC_TZ_PATTERN = ~/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})([+-]\d{4}|Z)$/
+@Field static final Pattern ISO_FULL_PARSE_PATTERN = ~/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:?\d{2})?)?$/
 @Field static final Pattern SAFE_FILE_NAME_PATTERN = ~/^[a-zA-Z0-9_\-\.]+\.(json|csv)(?:\.gz)?$/
+@Field static final Pattern UNSAFE_LABEL_CHARS_PATTERN = ~/[\r\n<>]/
+@Field static final Pattern MODE_NON_ALNUM_PATTERN = ~/[^a-z0-9]+/
+@Field static final Pattern MODE_EDGE_UNDERSCORE_PATTERN = ~/^_+|_+$/
+@Field static final Pattern LOG_TOKEN_REDACT_PATTERN = Pattern.compile('(?i)(access_token|editor_key|token|api_key|apikey|secret|password|authorization)=([^\\s&",;\']+)')
 @Field static final Pattern PING_AVG_PATTERN = ~/(?:avg|round-trip min\/avg\/max[^\/]*)\/\s*([\d.]+)/
 @Field static final Pattern PING_MS_PATTERN = ~/time=([\d.]+)\s*ms/
 @Field static final Pattern PING_LOSS_PATTERN = ~/(\d+(?:\.\d+)?)%\s*packet loss/
@@ -70,10 +76,28 @@ Boolean isDebugEnabled() {
     return (settings?.enableDebug == true)
 }
 
+String sanitizeLogMessage(String msg) {
+    if (!msg) return ""
+    String clean = LOG_TOKEN_REDACT_PATTERN.matcher(msg).replaceAll('$1=[REDACTED]')
+    String curTok = state?.accessToken as String
+    if (curTok && clean.contains(curTok)) {
+        clean = clean.replace(curTok, "[REDACTED]")
+    }
+    return clean
+}
+
 void debugLog(String msg) {
     if (isDebugEnabled()) {
-        log.debug("[Hub Metric Graphing] ${msg}")
+        log.debug("[Hub Metric Graphing] ${sanitizeLogMessage(msg)}")
     }
+}
+
+void warnLog(String msg) {
+    log.warn("[Hub Metric Graphing] ${sanitizeLogMessage(msg)}")
+}
+
+void errorLog(String msg) {
+    log.error("[Hub Metric Graphing] ${sanitizeLogMessage(msg)}")
 }
 
 void logsOff() {
@@ -97,7 +121,7 @@ Boolean isConstantTimeTokenValid(String providedToken) {
 }
 
 Boolean isSafeFilename(String fileName) {
-    return (fileName != null && (fileName ==~ SAFE_FILE_NAME_PATTERN))
+    return (fileName != null && !fileName.contains("..") && (fileName ==~ SAFE_FILE_NAME_PATTERN))
 }
 
 Boolean isMetricFilename(String fileName) {
@@ -112,19 +136,21 @@ void appButtonHandler(String btn) {
             getChildApps()?.each { child ->
                 try {
                     child.regenerateChildToken()
-                } catch (Exception ignored) {}
+                } catch (Exception ce) {
+                    warnLog("Failed to regenerate token on child Graph #${child?.id}: ${ce.message}")
+                }
             }
             MEMORY_CACHE.remove("childViewsSummary")
             getChildViewsSummaryMap(true)
             debugLog("OAuth token revoked and regenerated for parent and all child sub-apps.")
         } catch (Exception e) {
-            log.error("[Hub Metric Graphing] Failed to regenerate token: ${e.message}")
+            errorLog("Failed to regenerate token: ${e.message}")
         }
     }
 }
 
 @Field static final List<Map> METRIC_COLLECTION_CATALOG = [
-    [key: "cpuAvg",      setting: "trackCpuAvg",       title: "5m CPU avg",                        icon: "fa-microchip"],
+    [key: "cpuAvg",      setting: "trackCpuAvg",       title: "5 min. CPU Average (%)",            icon: "fa-microchip"],
     [key: "dbSize",      setting: "trackDatabaseSize", title: "Database Size (MB / H2 Disk)",      icon: "fa-database"],
     [key: "directJava",  setting: "trackDirectJava",   title: "Direct Java (MB)",                  icon: "fa-cube"],
     [key: "freeJava",    setting: "trackFreeJava",     title: "Free Java (MB)",                    icon: "fa-cubes"],
@@ -138,9 +164,43 @@ void appButtonHandler(String btn) {
     [key: "totalJava",   setting: "trackTotalJava",    title: "Total Java (MB)",                   icon: "fa-layer-group"]
 ]
 
+String getHubTempScale() {
+    String s = (location?.temperatureScale ?: "C").toString().trim().toUpperCase()
+    return (s == "F") ? "F" : "C"
+}
+
+String getHubTimeFormat() {
+    String tf = ""
+    try {
+        tf = (location?.getTimeFormat() ?: "24").toString().trim()
+    } catch (Exception ignored) {
+        tf = "24"
+    }
+    return (tf == "12" || tf.contains("12") || tf.toLowerCase().contains("a")) ? "12" : "24"
+}
+
+String formatHubTimestamp(long epochMs) {
+    TimeZone tz = location?.timeZone ?: TimeZone.getDefault()
+    String pattern = (getHubTimeFormat() == "12") ? "yyyy-MM-dd h:mm a" : "yyyy-MM-dd HH:mm"
+    return new Date(epochMs).format(pattern, tz)
+}
+
+List<Map> getLocalizedMetricCollectionCatalog() {
+    String scale = getHubTempScale()
+    return METRIC_COLLECTION_CATALOG.collect { Map m ->
+        if (m.key == "temp") {
+            Map copy = new LinkedHashMap(m)
+            copy.title = "Hub Temperature (°${scale})"
+            return copy
+        }
+        return m
+    }
+}
+
 Map<String, String> buildActiveMetricOptions() {
+    String tempScale = getHubTempScale()
     Map<String, String> metricOptions = new LinkedHashMap<String, String>()
-    if (settings?.trackCpuAvg != false)        metricOptions["cpuAvg"]        = "5m CPU avg"
+    if (settings?.trackCpuAvg != false)        metricOptions["cpuAvg"]        = "5 min. CPU Average (%)"
     if (settings?.trackDatabaseSize != false)  metricOptions["dbSize"]        = "Database Size (MB)"
     if (settings?.trackDirectJava != false)    metricOptions["directJava"]    = "Direct Java (MB)"
     if (settings?.trackFreeJava != false)      metricOptions["freeJava"]      = "Free Java (MB)"
@@ -150,7 +210,7 @@ Map<String, String> buildActiveMetricOptions() {
     if (settings?.trackStorageSize != false)   metricOptions["storageSize"]   = "Local Storage (MB)"
     if (settings?.trackPacketLoss != false)    metricOptions["packetLoss"]    = "Packet Loss (%)"
     if (settings?.trackPingJitter != false)    metricOptions["pingJitter"]    = "Ping Jitter (ms)"
-    if (settings?.trackTemperature != false)   metricOptions["temp"]          = "Temperature (°C)"
+    if (settings?.trackTemperature != false)   metricOptions["temp"]          = "Temperature (°${tempScale})"
     if (settings?.trackTotalJava != false)     metricOptions["totalJava"]     = "Total Java (MB)"
     ensureStaticPrewarmScheduled(1)
     return metricOptions
@@ -175,7 +235,8 @@ String getCachedStaticString(String cacheKey, Closure<String> generator) {
         return (String) cached.data
     }
     String compacted = compactStaticAsset(generator.call() ?: "")
-    String prefix = "${cacheKey}_"
+    int usIdx = cacheKey.indexOf("_")
+    String prefix = (usIdx > 0) ? cacheKey.substring(0, usIdx + 1) : "${cacheKey}_"
     MEMORY_CACHE.keySet().removeIf { String k -> k != null && k.startsWith(prefix) && k != versionedKey }
     MEMORY_CACHE.put(versionedKey, [time: now(), data: compacted])
     return compacted
@@ -383,6 +444,13 @@ String getCombinedParentCssBlock() {
     }
 }
 
+Map getChildSharedJsBlocks() {
+    return [
+        jsPrelude    : getSharedJsPrelude(),
+        dataAndLiveJs: getSharedDataAndLiveJs()
+    ]
+}
+
 Map getSubAppBootstrapData(Long childId = null, Map cfg = null) {
     if (childId != null && cfg != null) {
         updateCachedChildViewEntry(childId, cfg)
@@ -393,6 +461,8 @@ Map getSubAppBootstrapData(Long childId = null, Map cfg = null) {
         dataRevision           : getDataRevision(),
         staticVersion          : STATIC_BUNDLE_VERSION,
         hubTimeZone            : ((location.timeZone ?: TimeZone.getDefault()).ID ?: "UTC").toString().replace("'", ""),
+        hubTempScale           : getHubTempScale(),
+        hubTimeFormat          : getHubTimeFormat(),
         metricOptions          : buildActiveMetricOptions(),
         fileList               : fileList,
         availableDates         : getStoredDates(false, fileList),
@@ -482,7 +552,9 @@ void installed() {
     if (!state.accessToken) {
         try {
             createAccessToken()
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            warnLog("Failed to generate OAuth token (verify OAuth is enabled in Apps Code): ${e.message}")
+        }
     }
     if (!state.initialSetupComplete) {
         ensureInitialInstallAndDefaultChild()
@@ -498,7 +570,9 @@ void updated() {
     if (!state.accessToken) {
         try {
             createAccessToken()
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            warnLog("Failed to generate OAuth token (verify OAuth is enabled in Apps Code): ${e.message}")
+        }
     }
     unschedule()
     unsubscribe()
@@ -540,8 +614,7 @@ void initialize() {
 
 void handleSystemStart(evt) {
     long nowTime = now()
-    TimeZone tz = location.timeZone ?: TimeZone.getDefault()
-    String timeLabel = new Date(nowTime).format("MM/dd HH:mm", tz)
+    String timeLabel = formatHubTimestamp(nowTime)
 
     String currentVersion = location.hub?.firmwareVersionString ?: ""
     Boolean isFirmwareUpdate = (currentVersion && state.lastFirmwareVersion && state.lastFirmwareVersion != currentVersion)
@@ -564,8 +637,7 @@ void handleSystemStart(evt) {
 
 void handleCloudBackup(evt) {
     long nowTime = now()
-    TimeZone tz = location.timeZone ?: TimeZone.getDefault()
-    String timeLabel = new Date(nowTime).format("MM/dd HH:mm", tz)
+    String timeLabel = formatHubTimestamp(nowTime)
 
     String val = (evt?.value ?: "").toString().trim().toLowerCase()
     Boolean isSuccess = (val == "true" || val == "success" || val == "ok")
@@ -595,7 +667,8 @@ List<String> getHubModeNames() {
 }
 
 String toModeAnnotationKey(String modeName) {
-    String slug = (modeName ?: "").toString().trim().toLowerCase().replaceAll(/[^a-z0-9]+/, "_").replaceAll(/^_+|_+$/, "")
+    String slug = MODE_NON_ALNUM_PATTERN.matcher((modeName ?: "").toString().trim().toLowerCase()).replaceAll("_")
+    slug = MODE_EDGE_UNDERSCORE_PATTERN.matcher(slug).replaceAll("")
     return "mode_${slug ?: 'default'}"
 }
 
@@ -633,22 +706,19 @@ void handleModeChange(evt) {
     String modeVal = (evt?.value ?: location?.currentMode ?: "").toString().trim()
     if (!modeVal) return
     long nowTime = now()
-    TimeZone tz = location.timeZone ?: TimeZone.getDefault()
-    String timeLabel = new Date(nowTime).format("MM/dd HH:mm", tz)
+    String timeLabel = formatHubTimestamp(nowTime)
     String modeKey = toModeAnnotationKey(modeVal)
     Map<String, Map> modeCat = getModeAnnotationCatalogEntries()
     String modeColor = (modeCat[modeKey]?.color ?: "#0dcaf0").toString()
     debugLog("Location mode changed to '${modeVal}' at ${timeLabel}. Adding mode annotation (${modeKey}).")
     addHubAnnotation(nowTime, timeLabel, "mode = ${modeVal}", modeKey, modeColor)
-    state.lastLocationMode = modeVal
 }
 
 void checkFirmwareUpdate() {
     String currentVersion = location.hub?.firmwareVersionString ?: ""
     if (currentVersion && state.lastFirmwareVersion && state.lastFirmwareVersion != currentVersion) {
         long nowTime = now()
-        TimeZone tz = location.timeZone ?: TimeZone.getDefault()
-        String timeLabel = new Date(nowTime).format("MM/dd HH:mm", tz)
+        String timeLabel = formatHubTimestamp(nowTime)
         debugLog("Firmware update detected (${state.lastFirmwareVersion} -> ${currentVersion}).")
         addHubAnnotation(nowTime, timeLabel, "${currentVersion}", "update", "#6f42c1")
     }
@@ -672,7 +742,7 @@ void evaluateNetworkConfigAnnotations(String netJson, long nowTime, String timeL
                 String ethColor = currentEth ? "#198754" : "#fd7e14"
                 addHubAnnotation(nowTime, timeLabel, ethLabel, "network", ethColor)
             }
-            state.lastHasEthernet = currentEth
+            if (state.lastHasEthernet != currentEth) state.lastHasEthernet = currentEth
         }
 
         if (parsed.containsKey("hasWifi") && parsed.hasWifi != null) {
@@ -682,7 +752,7 @@ void evaluateNetworkConfigAnnotations(String netJson, long nowTime, String timeL
                 String wifiColor = currentWifi ? "#198754" : "#fd7e14"
                 addHubAnnotation(nowTime, timeLabel, wifiLabel, "network", wifiColor)
             }
-            state.lastHasWifi = currentWifi
+            if (state.lastHasWifi != currentWifi) state.lastHasWifi = currentWifi
         }
     } catch (Exception e) {
         debugLog("evaluateNetworkConfigAnnotations error: ${e.message}")
@@ -706,7 +776,7 @@ void evaluateHubDataAnnotations(String hubDataJson, long nowTime, String timeLab
                 String zbColor = currentZigbeeOn ? "#198754" : "#fd7e14"
                 addHubAnnotation(nowTime, timeLabel, zbLabel, "radio", zbColor)
             }
-            state.lastZigbeeOn = currentZigbeeOn
+            if (state.lastZigbeeOn != currentZigbeeOn) state.lastZigbeeOn = currentZigbeeOn
         }
 
         if (baseModel.containsKey("zwaveStatus") && baseModel.zwaveStatus != null) {
@@ -716,7 +786,7 @@ void evaluateHubDataAnnotations(String hubDataJson, long nowTime, String timeLab
                 String zwColor = currentZwaveOn ? "#198754" : "#fd7e14"
                 addHubAnnotation(nowTime, timeLabel, zwLabel, "radio", zwColor)
             }
-            state.lastZwaveOn = currentZwaveOn
+            if (state.lastZwaveOn != currentZwaveOn) state.lastZwaveOn = currentZwaveOn
         }
 
         // In /hub2/hubData baseModel, matterOnline is "true" when Matter is online/on and "false" when offline/off
@@ -727,7 +797,7 @@ void evaluateHubDataAnnotations(String hubDataJson, long nowTime, String timeLab
                 String mtColor = currentMatterOn ? "#198754" : "#fd7e14"
                 addHubAnnotation(nowTime, timeLabel, mtLabel, "radio", mtColor)
             }
-            state.lastMatterOn = currentMatterOn
+            if (state.lastMatterOn != currentMatterOn) state.lastMatterOn = currentMatterOn
         }
     } catch (Exception e) {
         debugLog("evaluateHubDataAnnotations error: ${e.message}")
@@ -756,7 +826,7 @@ void evaluateLocalBackupsAnnotations(String localBackupsJson, long nowTime, Stri
                 debugLog("New local backup detected (${state.lastLocalBackupKey} -> ${latestKey}). Adding local backup annotation.")
                 addHubAnnotation(nowTime, timeLabel, "local backup", "local_backup", "#198754")
             }
-            state.lastLocalBackupKey = latestKey
+            if (state.lastLocalBackupKey != latestKey) state.lastLocalBackupKey = latestKey
         }
     } catch (Exception e) {
         debugLog("evaluateLocalBackupsAnnotations error: ${e.message}")
@@ -906,7 +976,7 @@ Map fetchCurrentMetricValues() {
         freeOs: 0.0, cpuAvg: 0.0, totalJava: 0.0, freeJava: 0.0,
         directJava: 0.0, dbSize: 0.0, storageSize: 0.0,
         gatewayPing: 0.0, packetLoss: 0.0, pingJitter: 0.0,
-        uptime: 0, temp: 0.0, annotation: "", epoch: 0L, lastRead: "--"
+        uptime: 0, temp: 0.0, annotation: "", epoch: 0L
     ]
 
     Map cachedLatest = MEMORY_CACHE.get("latestMetrics")
@@ -916,6 +986,7 @@ Map fetchCurrentMetricValues() {
         metrics.putAll((Map) state.latestMetrics)
         MEMORY_CACHE.put("latestMetrics", [time: now(), data: new LinkedHashMap(state.latestMetrics as Map)])
     }
+    metrics.remove("lastRead")
 
     try {
         metrics.uptime = (location.hub?.uptime != null) ? location.hub.uptime : (metrics.uptime ?: 0)
@@ -951,7 +1022,7 @@ void takeMeasurement() {
     TimeZone tz = location.timeZone ?: TimeZone.getDefault()
     Date nowDate = new Date(nowTime)
     String dateKey = nowDate.format("yyyy-MM-dd", tz)
-    String timestamp = nowDate.format("MM/dd HH:mm", tz)
+    String timestamp = formatHubTimestamp(nowTime)
 
     Map lastMetaCheck = MEMORY_CACHE.get("lastMetaAnnotationCheck")
     Boolean needMetaCheck = (lastMetaCheck == null || (nowTime - ((lastMetaCheck.time ?: 0L) as Long)) >= 290000L)
@@ -1107,7 +1178,7 @@ void persistMeasurementRecord(Map context) {
         }
 
         Map compactEntry = [
-            e: nowTime, t: timestamp, u: 0, fo: 0.0, ca: 0.0, tj: 0.0,
+            e: nowTime, u: 0, fo: 0.0, ca: 0.0, tj: 0.0,
             fj: 0.0, dj: 0.0, db: 0.0, ls: 0.0, gp: 0.0, pl: 0.0, pj: 0.0, tp: 0.0, a: ""
         ]
 
@@ -1181,8 +1252,7 @@ void persistMeasurementRecord(Map context) {
             uptime     : compactEntry.u,
             temp       : compactEntry.tp,
             annotation : compactEntry.a ?: "",
-            epoch      : nowTime,
-            lastRead   : timestamp
+            epoch      : nowTime
         ]
         MEMORY_CACHE.put("latestMetrics", [
             time: nowTime,

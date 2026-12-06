@@ -265,13 +265,15 @@ String getSubAppCssBlock() {
 String getChildEditorBundleJs() {
     String modeSuffix = (parent?.getModeAnnotationCatalogEntries()?.keySet()?.join("_") ?: "")
     return getCachedChildStaticString("childEditorBundleJs_${modeSuffix}") {
-        Map pBoot = parent?.getSubAppBootstrapData(null, null) ?: [:]
+        Map pBoot = parent?.getChildSharedJsBlocks() ?: [:]
         StringBuilder b = new StringBuilder(49152)
         b.append(pBoot.jsPrelude ?: "")
         b.append("\n")
         b.append(getSubAppJsPrelude())
         b.append("\nwindow._rcMountMetricChildEditor_${CHILD_STATIC_VERSION} = function(boot) {\n")
         b.append("if (boot && boot.hubTimeZone) window._rcHubTimeZone = boot.hubTimeZone;\n")
+        b.append("if (boot && boot.hubTempScale) window._rcHubTempScale = boot.hubTempScale;\n")
+        b.append("if (boot && boot.hubTimeFormat) window._rcHubTimeFormat = boot.hubTimeFormat;\n")
         b.append(stripLibraryMarkers("""
         var ChildEditorApp = Object.assign({
             appId: '0',
@@ -291,7 +293,6 @@ String getChildEditorBundleJs() {
             annotationVisibility: {},
             annotationColors: {},
             annotationCustomLabels: {},
-            draggedIndex: null,
             userEditedSubAppName: false,
             enableZoomPan: false,
             enableSyncScrub: true,
@@ -358,6 +359,8 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
     Boolean includeZoom = (cfg?.zoom?.toString() == "true")
     Integer dataRev = (boot.dataRevision ?: 1) as Integer
     String hubTz = (boot.hubTimeZone ?: "UTC").toString()
+    String hubTempScale = (boot.hubTempScale ?: "C").toString()
+    String hubTimeFormat = (boot.hubTimeFormat ?: "24").toString()
     String childIdStr = childId.toString()
     String parentIdStr = (boot.parentId ?: "").toString()
     String tokenEnc = URLEncoder.encode((childToken ?: "").toString(), "UTF-8")
@@ -399,6 +402,8 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         parentId               : parentIdStr,
         installCommitted       : (state.installCommitted == true),
         hubTimeZone            : hubTz,
+        hubTempScale           : hubTempScale,
+        hubTimeFormat          : hubTimeFormat,
         dataRevision           : dataRev,
         suiteTitle             : "Hub Metric Graphing",
         appTypeName            : "Hub Metric Graphing Graph",
@@ -418,7 +423,7 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         rememberChildAccordions: rememberChildAccordions
     ]).replace("</script>", "<\\/script>")
 
-    String parentStaticVer = (boot.staticVersion ?: "v55").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v71").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricChildEditor_${CHILD_STATIC_VERSION}"
 
@@ -544,7 +549,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                                 <div class="flex flex-column gap-1">
                                     <label for="showStatsSelector" class="font-bold pl-2 flex align-items-center">
                                         <span>Min / Max / Avg Stats</span>
-                                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Show or hide the Minimum, Average, Maximum, and Latest summary badges on each graph card.</span></span>
+                                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Show or hide the Maximum, Minimum, and Average summary badges on each graph card.</span></span>
                                     </label>
                                     <select id="showStatsSelector" class="p-inputtext p-component w-full border-round-3xl" data-pc-name="inputtext" data-pc-section="root">
                                         <option value="true" selected>Show Stats</option>
@@ -603,7 +608,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                                 <div class="flex flex-column gap-1">
                                     <label for="fsHeightInput" class="font-bold pl-2 flex align-items-center">
                                         <span>Graph Height</span>
-                                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Height of each graph in px (min 100px) or % (0% to 100% of viewport). Tap or hold Up/Down arrow keys to adjust in 1px / 1% steps with accelerating speed.</span></span>
+                                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Height of each graph in px (min 100px), % or vh (0 to 100% of viewport), rem, or em. Tap or hold Up/Down arrow keys to adjust in 1-unit steps with accelerating speed.</span></span>
                                     </label>
                                     <input type="text" id="fsHeightInput" class="p-inputtext p-component w-full border-round-3xl" value="320px" placeholder="e.g. 320px or 50%" aria-label="Graph Height" data-pc-name="inputtext" data-pc-section="root">
                                 </div>

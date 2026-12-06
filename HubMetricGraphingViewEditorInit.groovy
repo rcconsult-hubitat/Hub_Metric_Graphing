@@ -822,7 +822,7 @@ String getSharedChartEndpointConfigJs() {
             var filtered = this.availableDates.filter(function(dt) { return dt >= fromStr && dt <= latest; });
             return { from: filtered.length > 0 ? filtered[0] : this.availableDates[0], to: latest };
         },
-        onLivePointPolled: async function(lastReadStr) {
+        onLivePointPolled: async function() {
             var self = this;
             var latestAvailableDate = (self.availableDates && self.availableDates.length > 0) ? self.availableDates[self.availableDates.length - 1] : '';
             var includesLatestDate = (self.currentPreset !== 'custom') || (!latestAvailableDate) || (self.currentToDate >= latestAvailableDate);
@@ -831,9 +831,8 @@ String getSharedChartEndpointConfigJs() {
                 var liveEpoch = (self.liveMetrics && Number(self.liveMetrics.epoch) > 0) ? Number(self.liveMetrics.epoch) : Date.now();
                 var liveAnnotation = (self.liveMetrics && self.liveMetrics.annotation) ? String(self.liveMetrics.annotation) : '';
 
-                var newPoint = {
+                var newPoint = self.normalizePoint({
                     epoch: liveEpoch,
-                    time: lastReadStr,
                     freeOs: self.liveMetrics.freeOs,
                     cpuAvg: self.liveMetrics.cpuAvg,
                     totalJava: self.liveMetrics.totalJava,
@@ -847,10 +846,11 @@ String getSharedChartEndpointConfigJs() {
                     uptime: self.liveMetrics.uptime,
                     temp: self.liveMetrics.temp,
                     annotation: liveAnnotation
-                };
+                });
+                if (!newPoint) return;
 
                 var lastLoaded = self.loadedDataPoints.length > 0 ? self.loadedDataPoints[self.loadedDataPoints.length - 1] : null;
-                if (lastLoaded && (lastLoaded.time === newPoint.time || lastLoaded.epoch === newPoint.epoch)) {
+                if (lastLoaded && Math.floor(Number(lastLoaded.epoch || 0) / 60000) === Math.floor(Number(newPoint.epoch || 0) / 60000)) {
                     if (!newPoint.annotation && lastLoaded.annotation) {
                         newPoint.annotation = lastLoaded.annotation;
                     }
@@ -869,38 +869,64 @@ String getSharedChartEndpointConfigJs() {
                 min: 0,
                 beginAtZero: true
             };
-            if (this.currentYScale === 'adjusted' && allRawValues.length > 0) {
-                var minVal = Math.min.apply(null, allRawValues), maxVal = Math.max.apply(null, allRawValues);
-                var span = (maxVal - minVal) || (maxVal === 0 ? 1 : Math.abs(maxVal * 0.2));
-                yAxisConfig.min = Math.max(0, minVal - (span * 0.10));
-                yAxisConfig.max = maxVal + (span * 0.10);
+            var hasData = Boolean(allRawValues && allRawValues.length > 0);
+            var minVal = 0, maxVal = 0;
+            if (hasData) {
+                minVal = allRawValues[0];
+                maxVal = allRawValues[0];
+                for (var vIdx = 1; vIdx < allRawValues.length; vIdx++) {
+                    var v = allRawValues[vIdx];
+                    if (v < minVal) minVal = v;
+                    if (v > maxVal) maxVal = v;
+                }
+            }
+            if (this.currentYScale === 'adjusted' && hasData) {
+                var cappedMaxForSpan = (k === 'cpuAvg') ? Math.min(4.0, maxVal) : maxVal;
+                var cappedMinForSpan = (k === 'cpuAvg') ? Math.min(4.0, minVal) : minVal;
+                var span = (cappedMaxForSpan - cappedMinForSpan) || (cappedMaxForSpan === 0 ? 1 : Math.abs(cappedMaxForSpan * 0.2));
+                yAxisConfig.min = Math.max(0, cappedMinForSpan - (span * 0.10));
+                yAxisConfig.max = cappedMaxForSpan + (span * 0.10);
                 yAxisConfig.beginAtZero = false;
             }
-            var rawMaxVal = (allRawValues.length > 0) ? Math.max.apply(null, allRawValues) : 0;
+            var rawMaxVal = hasData ? maxVal : 0;
+            var roundStep = function(val) { return Math.round(val * 10000) / 10000; };
             var stepMap = {
                 freeOs: 50,
-                cpuAvg: rawMaxVal > 5 ? 1.0 : 0.5,
+                cpuAvg: 0.1,
                 totalJava: 50,
                 freeJava: 25,
                 directJava: 5,
                 dbSize: 5,
                 storageSize: rawMaxVal <= 2 ? 0.1 : (rawMaxVal <= 10 ? 0.5 : 1.0),
-                gatewayPing: rawMaxVal > 50 ? 10 : 5,
-                packetLoss: 10,
+                gatewayPing: 1,
+                packetLoss: 1,
                 pingJitter: rawMaxVal > 10 ? 5 : 1,
                 uptime: 86400,
-                temp: 5
+                temp: (this.isFahrenheitScale && this.isFahrenheitScale() && hasData && (maxVal - minVal) > 25) ? 10 : 5
             };
             var customStep = stepMap[k];
             if (customStep) {
-                if (this.currentYScale === 'adjusted' && allRawValues.length > 0) {
-                    yAxisConfig.min = Math.floor(yAxisConfig.min / customStep) * customStep;
-                    yAxisConfig.max = Math.ceil(yAxisConfig.max / customStep) * customStep;
-                } else if (allRawValues.length > 0) {
+                if (this.currentYScale === 'adjusted' && hasData) {
+                    yAxisConfig.min = roundStep(Math.floor(yAxisConfig.min / customStep) * customStep);
+                    yAxisConfig.max = roundStep(Math.ceil(yAxisConfig.max / customStep) * customStep);
+                } else if (hasData) {
                     yAxisConfig.min = 0;
-                    yAxisConfig.max = Math.ceil((rawMaxVal * 1.05) / customStep) * customStep || customStep;
+                    yAxisConfig.max = roundStep(Math.ceil((rawMaxVal * 1.05) / customStep) * customStep) || customStep;
                 }
-                yAxisConfig.ticks = Object.assign(yAxisConfig.ticks || {}, { stepSize: customStep, color: tickColor });
+                if (k === 'cpuAvg') {
+                    if (this.currentYScale === 'adjusted' && hasData) {
+                        yAxisConfig.max = Math.min(4.0, Math.max(customStep, yAxisConfig.max));
+                        yAxisConfig.min = Math.min(roundStep(yAxisConfig.max - customStep), Math.max(0, yAxisConfig.min));
+                    } else {
+                        yAxisConfig.min = 0;
+                        yAxisConfig.max = 4.0;
+                    }
+                }
+                var axisSpan = (yAxisConfig.max !== undefined ? yAxisConfig.max : rawMaxVal) - (yAxisConfig.min || 0);
+                var tickStep = (axisSpan > 0 && (axisSpan / customStep) > 100)
+                    ? roundStep(customStep * Math.ceil((axisSpan / customStep) / 20))
+                    : customStep;
+                yAxisConfig.ticks = Object.assign(yAxisConfig.ticks || {}, { stepSize: tickStep, color: tickColor });
             }
             return yAxisConfig;
         },
