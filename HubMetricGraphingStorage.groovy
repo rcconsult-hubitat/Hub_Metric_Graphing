@@ -81,7 +81,7 @@ Boolean appendHubFileDirect(String fileName, byte[] newEntryBytes) {
         debugLog("appendHubFileDirect: Flushed +${newEntryBytes.length} bytes to ${fileName} (total: ${combinedBytes.length} bytes)")
         return res
     } catch (Exception e) {
-        log.error("[Hub Metric Graphing] appendHubFileDirect failed for ${fileName}: ${e.message}")
+        errorLog("appendHubFileDirect failed for ${fileName}: ${e.message}")
         return false
     } finally {
         if (baos != null) {
@@ -528,7 +528,7 @@ void nightlyGzipCleanup() {
         getStoredDates(true)
         recalculateWeeklyStorageKb()
     } catch (Exception e) {
-        log.error("[Hub Metric Graphing] nightlyGzipCleanup exception: ${e.message}")
+        errorLog("nightlyGzipCleanup exception: ${e.message}")
     }
 }
 
@@ -1231,7 +1231,7 @@ Map importHistoricalEventsRetroactively() {
                             boolean isFail = valLower.contains("fail") || valLower.contains("error") || valLower == "false"
                             candidateEvents << [epoch: ep, label: (isFail ? "cloud backup failed" : "cloud backup"), category: "cloud_backup"]
                         } else if (eName == "mode") {
-                            String cleanMode = eVal.replaceAll(/[\r\n<>|;]/, "").take(40)
+                            String cleanMode = UNSAFE_LABEL_CHARS_PATTERN.matcher(eVal).replaceAll("").replace("|", "").replace(";", "").take(40)
                             if (cleanMode) {
                                 candidateEvents << [epoch: ep, label: "mode = ${cleanMode}", category: "mode"]
                             }
@@ -1254,7 +1254,7 @@ Map importHistoricalEventsRetroactively() {
                 sysStartEvents.each { Map se ->
                     String ver = (se.version ?: "").toString().trim()
                     String lbl = "reboot"
-                    if (prevVer != null && ver && ver != prevVer && (ver ==~ /^\d+\.\d+\.\d+(?:\.\d+)?$/)) {
+                    if (prevVer != null && ver && ver != prevVer && FW_VERSION_PATTERN.matcher(ver).matches()) {
                         lbl = ver
                     }
                     if (ver) prevVer = ver
@@ -1298,7 +1298,6 @@ Map importHistoricalEventsRetroactively() {
         int totalDays = eventsByDate.size()
         int dayIdx = 0
         Map<String, List<Map>> clientPendingByDate = [:]
-        Pattern fwVerPattern = ~/^\d+\.\d+\.\d+(?:\.\d+)?$/
 
         eventsByDate.each { String dateStr, List<Map> dayEvents ->
             dayIdx++
@@ -1362,7 +1361,7 @@ Map importHistoricalEventsRetroactively() {
                                 String tok = tokens[t].trim()
                                 if (!tok) continue
                                 if (evCat == "systemStart") {
-                                    if (tok.equalsIgnoreCase("reboot") || (tok ==~ fwVerPattern)) {
+                                    if (tok.equalsIgnoreCase("reboot") || FW_VERSION_PATTERN.matcher(tok).matches()) {
                                         alreadyExists = true
                                         break
                                     }
@@ -1379,7 +1378,7 @@ Map importHistoricalEventsRetroactively() {
                 if (!alreadyExists) {
                     String curA = (closestRec.a ?: "").toString().trim()
                     String nextA = curA ? "${curA}; ${evLabel}" : evLabel
-                    closestRec.a = nextA.replaceAll(/[\r\n<>]/, "").take(160)
+                    closestRec.a = UNSAFE_LABEL_CHARS_PATTERN.matcher(nextA).replaceAll("").take(160)
                     fileModified = true
                     importedCount++
                 }
@@ -1436,7 +1435,7 @@ Map importHistoricalEventsRetroactively() {
 
 def handleApiImportHistoricalEvents() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        log.warn("[Hub Metric Graphing] Rejected unauthorized request to /api/importHistoricalEvents.")
+        warnLog("Rejected unauthorized request to /api/importHistoricalEvents.")
         return render(status: 401, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Unauthorized (invalid access token)."]))
     }
     try {
@@ -1452,14 +1451,14 @@ def handleApiImportHistoricalEvents() {
         ]))
     } catch (Exception e) {
         String errMsg = "${e.class?.simpleName ?: 'Exception'}: ${e.message ?: e.toString()}"
-        log.error("[Hub Metric Graphing] handleApiImportHistoricalEvents error: ${errMsg}")
+        errorLog("handleApiImportHistoricalEvents error: ${errMsg}")
         return render(status: 500, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Failed to backfill historical events. Check Hubitat Logs for details."]))
     }
 }
 
 def handleApiImportHistoricalEventsStatus() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        log.warn("[Hub Metric Graphing] Rejected unauthorized request to /api/importHistoricalEventsStatus.")
+        warnLog("Rejected unauthorized request to /api/importHistoricalEventsStatus.")
         return render(status: 401, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Unauthorized"]))
     }
     Map st = BACKFILL_STATUS.get((app?.id ?: 0).toString()) ?: [running: false, phase: "idle", message: "", importedCount: 0, daysUpdated: 0]

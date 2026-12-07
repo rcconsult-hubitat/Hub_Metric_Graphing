@@ -122,7 +122,9 @@ Map configPage(Map params = null) {
     if (!state.accessToken) {
         try {
             createAccessToken()
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            warnLog("OAuth is not enabled for Hub Metric Graphing; enable OAuth in Apps Code (${e.message})")
+        }
     }
     dynamicPage(name: "configPage", title: "", nextPage: "mainPage", nextText: "Done") {
         section {
@@ -217,17 +219,18 @@ String getConfigPageCssBlock() {
         .rc-config-section-card input[type="number"]::-webkit-outer-spin-button, .rc-config-section-card input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none !important; margin: 0 !important; display: none !important; }
         .rc-config-section-card input[type="number"] { -moz-appearance: textfield !important; appearance: textfield !important; }
         #rcModernMetricSelector { width: 100%; box-sizing: border-box; }
-        .rc-sensor-picker-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0.75rem; margin-bottom: 0.75rem; border-radius: 0.65rem; border: 1px solid var(--border-color); background: var(--surface-ground, rgba(128, 128, 128, 0.06)); }
-        .rc-sensor-picker-summary { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; color: var(--text-primary); }
+        .rc-sensor-picker-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0.85rem; margin-bottom: 0.75rem; border-radius: var(--border-radius, 0.5rem); border: 1px solid var(--surface-border, var(--border-color)); background: var(--surface-ground, rgba(128, 128, 128, 0.06)); }
+        .rc-sensor-picker-summary { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; color: var(--text-color, var(--text-primary)); }
         .rc-sensor-picker-summary i { font-size: 0.95rem; }
         .rc-sensor-picker-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
-        .rc-sensor-mini-btn { font-size: 0.85rem !important; padding: 0 0.85rem !important; height: 2.2rem !important; min-height: 2.2rem !important; }
+        .rc-sensor-mini-btn { font-size: 0.875rem !important; padding: 0 0.85rem !important; height: 2.2rem !important; min-height: 2.2rem !important; white-space: nowrap !important; width: auto !important; min-width: 0 !important; }
         .rc-sensor-dev-grid { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; }
-        .rc-sensor-dev-tile { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 0.5rem; padding: 0.45rem 0.75rem; min-height: 2.9rem; margin-bottom: 0; border: 1px solid var(--border-color); border-radius: 0.5rem; background-color: var(--bg-primary); cursor: pointer; user-select: none; width: 100%; box-sizing: border-box; min-width: 0; box-shadow: none !important; transition: background-color 0.15s ease, border-color 0.15s ease; }
+        .rc-sensor-dev-tile { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 0.5rem; padding: 0.45rem 0.75rem; min-height: 2.9rem; margin-bottom: 0; border: 1px solid var(--surface-border, var(--border-color)); border-radius: var(--border-radius, 0.5rem); background-color: var(--surface-card, var(--bg-primary)); cursor: pointer; user-select: none; width: 100%; box-sizing: border-box; min-width: 0; box-shadow: none !important; transition: background-color 0.15s ease, border-color 0.15s ease; }
         .rc-sensor-dev-tile:hover { background-color: var(--surface-hover, rgba(0, 0, 0, 0.03)); }
         [data-theme="dark"] .rc-sensor-dev-tile:hover, [data-hubitat-theme="dark"] .rc-sensor-dev-tile:hover { background-color: var(--surface-hover, rgba(255, 255, 255, 0.04)); }
-        .rc-picker-item-left { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 auto; min-width: 0; }
-        .rc-sensor-dev-name { font-size: 0.86rem; font-weight: 400; color: var(--text-primary); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }""")
+        .rc-picker-item-left { display: flex; align-items: center; gap: 0.65rem; flex: 1 1 auto; min-width: 0; }
+        .rc-picker-item-left .p-inputswitch { margin-right: 0.15rem; flex-shrink: 0; }
+        .rc-sensor-dev-name { font-size: 0.875rem; font-weight: 400; color: var(--text-color, var(--text-primary)); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }""")
     }
 }
 
@@ -468,15 +471,22 @@ if (!m) {
 m = document.createElement('div');
 m.id = 'rcCfgRegenModal';
 m.className = 'p-dialog-mask p-component-overlay p-component-overlay-enter rc-modal-overlay';
-m.innerHTML = '<div class="p-dialog p-component p-confirm-dialog hubitat-confirm-dialog" role="alertdialog" aria-modal="true" style="display:flex;flex-direction:column;pointer-events:auto;"><div class="p-dialog-header"><span class="p-dialog-title">Regenerate OAuth Token</span><div class="p-dialog-header-icons"><button id="rcCfgRegenClose" class="p-dialog-header-icon p-dialog-header-close p-link" aria-label="Close" type="button"><i class="fa-regular fa-xmark"></i></button></div></div><div class="p-dialog-content"><span class="fa-regular fa-triangle-exclamation p-confirm-dialog-icon"></span><span class="p-confirm-dialog-message">This will immediately revoke active OAuth tokens across this app and all child Graphs. Existing dashboard URLs will need to be updated. Continue?</span></div><div class="p-dialog-footer"><button id="rcCfgRegenNo" class="p-button p-component p-confirm-dialog-reject p-button-primary" type="button"><span class="p-button-label">Cancel</span></button><button id="rcCfgRegenYes" class="p-button p-component p-confirm-dialog-accept p-button-text" type="button"><span class="p-button-label">Regenerate</span></button></div></div>';
+m.setAttribute('data-pc-section', 'mask');
+m.innerHTML = '<div class="p-dialog p-component p-confirm-dialog hubitat-confirm-dialog" role="alertdialog" aria-labelledby="rcCfgRegenTitle" aria-modal="true" data-pc-name="dialog" data-pc-section="root" style="display:flex;flex-direction:column;pointer-events:auto;" data-pd-focustrap="true"><div class="p-dialog-header" data-pc-section="header"><span id="rcCfgRegenTitle" class="p-dialog-title" data-pc-section="title">Regenerate OAuth Token</span><div class="p-dialog-header-icons" data-pc-section="headericons"><button id="rcCfgRegenClose" class="p-dialog-header-icon p-dialog-header-close p-link" aria-label="Close" type="button" data-pc-section="closebutton" data-pc-group-section="headericon"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" class="p-icon p-dialog-header-close-icon" aria-hidden="true" data-pc-section="closebuttonicon"><path d="M8.01186 7.00933L12.27 2.75116C12.341 2.68501 12.398 2.60524 12.4375 2.51661C12.4769 2.42798 12.4982 2.3323 12.4999 2.23529C12.5016 2.13827 12.4838 2.0419 12.4474 1.95194C12.4111 1.86197 12.357 1.78024 12.2884 1.71163C12.2198 1.64302 12.138 1.58893 12.0481 1.55259C11.9581 1.51625 11.8617 1.4984 11.7647 1.50011C11.6677 1.50182 11.572 1.52306 11.4834 1.56255C11.3948 1.60204 11.315 1.65898 11.2488 1.72997L6.99067 5.98814L2.7325 1.72997C2.59553 1.60234 2.41437 1.53286 2.22718 1.53616C2.03999 1.53946 1.8614 1.61529 1.72901 1.74767C1.59663 1.88006 1.5208 2.05865 1.5175 2.24584C1.5142 2.43303 1.58368 2.61419 1.71131 2.75116L5.96948 7.00933L1.71131 11.2675C1.576 11.403 1.5 11.5866 1.5 11.7781C1.5 11.9696 1.576 12.1532 1.71131 12.2887C1.84679 12.424 2.03043 12.5 2.2219 12.5C2.41338 12.5 2.59702 12.424 2.7325 12.2887L6.99067 8.03052L11.2488 12.2887C11.3843 12.424 11.568 12.5 11.7594 12.5C11.9509 12.5 12.1346 12.424 12.27 12.2887C12.4053 12.1532 12.4813 11.9696 12.4813 11.7781C12.4813 11.5866 12.4053 11.403 12.27 11.2675L8.01186 7.00933Z" fill="currentColor"></path></svg></button></div></div><div class="p-dialog-content" data-pc-section="content"><span class="fa-regular fa-triangle-exclamation p-confirm-dialog-icon"></span><span class="p-confirm-dialog-message">This will immediately revoke active OAuth tokens across this app and all child Graphs. Existing dashboard URLs will need to be updated. Continue?</span></div><div class="p-dialog-footer" data-pc-section="footer"><button id="rcCfgRegenNo" class="p-button p-component p-confirm-dialog-reject p-button-primary" type="button" aria-label="Cancel" autofocus="" data-pc-name="rejectbutton" data-pc-extend="button" data-pc-section="root"><span class="p-button-label" data-pc-section="label">Cancel</span></button><button id="rcCfgRegenYes" class="p-button p-component p-confirm-dialog-accept p-button-text" type="button" aria-label="Regenerate" data-pc-name="acceptbutton" data-pc-extend="button" data-pc-section="root"><span class="p-button-label" data-pc-section="label">Regenerate</span></button></div></div>';
 document.body.appendChild(m);
-var cls = function() { m.classList.remove('rc-modal-open'); m.style.display = 'none'; };
+var cls = function() { m.classList.remove('rc-modal-open'); m.style.display = 'none'; if (m._rcEsc) { document.removeEventListener('keydown', m._rcEsc); m._rcEsc = null; } };
+m._cls = cls;
 document.getElementById('rcCfgRegenClose').onclick = cls;
 document.getElementById('rcCfgRegenNo').onclick = cls;
 m.onclick = function(ev) { if (ev.target === m) cls(); };
 document.getElementById('rcCfgRegenYes').onclick = function() { cls(); if (nativeRegenBtn) nativeRegenBtn.click(); };
 }
+if (m._rcEsc) document.removeEventListener('keydown', m._rcEsc);
+m._rcEsc = function(ev) { if (ev.key === 'Escape' && m._cls) m._cls(); };
+document.addEventListener('keydown', m._rcEsc);
 m.style.display = ''; m.classList.add('rc-modal-open');
+var noBtn = document.getElementById('rcCfgRegenNo');
+if (noBtn) { try { noBtn.focus(); } catch (eF) {} }
 });
 }
 } finally { isMutating = false; }
@@ -537,8 +547,8 @@ setupHubitatThemeObserver: function() {
 var self = this, refreshTheme = function() { self.applyThemeAttribute('auto'); };
 if (typeof MutationObserver !== 'undefined') {
 var obs = new MutationObserver(refreshTheme);
-if (document.documentElement) obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-hubitat-theme'] });
-if (document.body) obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-hubitat-theme'] });
+if (document.documentElement) obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-bs-theme', 'data-hubitat-theme'] });
+if (document.body) obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-bs-theme', 'data-hubitat-theme'] });
 }
 if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refreshTheme);
 },

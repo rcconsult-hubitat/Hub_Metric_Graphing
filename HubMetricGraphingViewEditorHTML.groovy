@@ -99,7 +99,7 @@ String getSubAppCssBlock() {
             padding: 0.6rem 0.75rem;
             background-color: var(--surface-card, #ffffff);
             border: 1px solid var(--surface-border, #dee2e6);
-            border-radius: 0.5rem;
+            border-radius: var(--border-radius, 0.5rem);
         }
         .rc-date-range-inline .p-dropdown {
             flex: 1 1 0;
@@ -137,7 +137,7 @@ String getSubAppCssBlock() {
             padding: 0.45rem 0.75rem;
             margin-bottom: 0;
             border: 1px solid var(--surface-border, #dee2e6);
-            border-radius: 0.5rem;
+            border-radius: var(--border-radius, 0.5rem);
             background-color: var(--surface-card, #ffffff);
             cursor: grab;
             user-select: none;
@@ -149,7 +149,26 @@ String getSubAppCssBlock() {
         }
         .metric-item-row.dragging { opacity: 0.45; border: 1px dashed var(--primary-color, #3f51b5); }
         .metric-item-row.drag-over { border-top: 2px solid var(--primary-color, #3f51b5); }
-        .metric-item-left { display: flex; align-items: center; gap: 0.5rem; flex: 1; min-width: 0; }
+        .metric-item-left { display: flex; align-items: center; gap: 0.65rem; flex: 1 1 auto; min-width: 0; }
+        .metric-item-row .p-inputswitch { margin-right: 0.15rem; flex-shrink: 0; }
+        input.p-inputtext.metric-title-input, .metric-title-input {
+            height: 2.2rem !important;
+            min-height: 2.2rem !important;
+            padding: 0.3rem 0.75rem !important;
+            font-size: 0.875rem !important;
+            flex: 1 1 auto !important;
+            min-width: 140px !important;
+            box-sizing: border-box !important;
+        }
+        .rc-sensor-mini-btn {
+            font-size: 0.875rem !important;
+            padding: 0 0.85rem !important;
+            height: 2.2rem !important;
+            min-height: 2.2rem !important;
+            white-space: nowrap !important;
+            width: auto !important;
+            min-width: 0 !important;
+        }
         input.metric-color-input {
             -webkit-appearance: none;
             -moz-appearance: none;
@@ -187,7 +206,7 @@ String getSubAppCssBlock() {
         .chart-card-main {
             position: relative;
             background: var(--surface-card, #ffffff);
-            border-radius: 0.5rem;
+            border-radius: var(--border-radius, 0.5rem);
             padding: 0.85rem 1rem;
             margin-bottom: 0.85rem;
             border: 1px solid var(--surface-border, #dee2e6);
@@ -244,8 +263,8 @@ String getSubAppCssBlock() {
             gap: 0.45rem;
             padding: 0.65rem 0.75rem;
             border: 1px solid var(--surface-border, #dee2e6);
-            border-radius: 0.5rem;
-            background-color: var(--surface-ground, #f8f9fa);
+            border-radius: var(--border-radius, 0.5rem);
+            background-color: var(--surface-ground, rgba(128, 128, 128, 0.06));
         }
         .ann-group-header {
             display: flex;
@@ -423,7 +442,7 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         rememberChildAccordions: rememberChildAccordions
     ]).replace("</script>", "<\\/script>")
 
-    String parentStaticVer = (boot.staticVersion ?: "v71").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v74").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricChildEditor_${CHILD_STATIC_VERSION}"
 
@@ -626,7 +645,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                             </summary>
                             <div class="rc-accordion-body">
                                 <div class="flex justify-content-end align-items-center">
-                                    <button type="button" id="resetMetricListBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" title="Reset all graph names, colors, order, and selection to defaults"><span class="p-button-icon p-button-icon-left fa-regular fa-rotate-left"></span><span class="p-button-label">Reset to Default</span></button>
+                                    <button type="button" id="resetMetricListBtn" class="p-button p-component reliability-action-button p-button-rounded rc-sensor-mini-btn white-space-nowrap flex-shrink-0" title="Reset all graph names, colors, order, and selection to defaults"><span class="p-button-icon p-button-icon-left fa-regular fa-rotate-left"></span><span class="p-button-label">Reset to Default</span></button>
                                 </div>
                                 <div id="metricOrderList" class="flex flex-column gap-2"></div>
                             </div>
@@ -641,7 +660,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                             </summary>
                             <div class="rc-accordion-body">
                                 <div class="flex justify-content-end align-items-center">
-                                    <button type="button" id="resetAnnotationListBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" title="Reset all event annotations, titles, and colors to defaults"><span class="p-button-icon p-button-icon-left fa-regular fa-rotate-left"></span><span class="p-button-label">Reset to Default</span></button>
+                                    <button type="button" id="resetAnnotationListBtn" class="p-button p-component reliability-action-button p-button-rounded rc-sensor-mini-btn white-space-nowrap flex-shrink-0" title="Reset all event annotations, titles, and colors to defaults"><span class="p-button-icon p-button-icon-left fa-regular fa-rotate-left"></span><span class="p-button-label">Reset to Default</span></button>
                                 </div>
                                 <div id="annotationOrderList" class="flex flex-column gap-2"></div>
                             </div>
@@ -909,7 +928,7 @@ String getSharedEditorMethodsJs() {
                         '<div class="metric-item-left">' +
                         '<span class="drag-handle">⠿</span>' +
                         switchHtml +
-                        '<i class="fa-regular ' + iconClass + ' text-600 fa-fw"></i>' +
+                        '<i class="fa-regular ' + iconClass + ' text-600 fa-fw flex-shrink-0"></i>' +
                         titleInput +
                         '</div>' +
                         '<div class="flex align-items-center gap-2 flex-shrink-0">' +
@@ -1140,7 +1159,7 @@ String getSharedEditorMethodsJs() {
                 return '<div class="metric-item-row" style="cursor:default!important;">' +
                        '<div class="metric-item-left">' +
                        switchHtml +
-                       '<i class="fa-regular ' + meta.icon + ' text-600 fa-fw"></i>' +
+                       '<i class="fa-regular ' + meta.icon + ' text-600 fa-fw flex-shrink-0"></i>' +
                        titleInput +
                        '</div>' +
                        '<div class="flex align-items-center gap-2 flex-shrink-0">' +

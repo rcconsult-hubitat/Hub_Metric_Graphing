@@ -8,7 +8,7 @@ import java.util.zip.GZIPOutputStream
 @Field static ConcurrentHashMap<String, Map> MEMORY_CACHE = new ConcurrentHashMap<String, Map>()
 @Field static ConcurrentHashMap<String, List<String>> WRITE_BUFFER = new ConcurrentHashMap<String, List<String>>()
 @Field static ConcurrentHashMap<String, Map> BACKFILL_STATUS = new ConcurrentHashMap<String, Map>()
-@Field static final String STATIC_BUNDLE_VERSION = "v71"
+@Field static final String STATIC_BUNDLE_VERSION = "v74"
 @Field static final Pattern LIB_MARKER_PATTERN = ~/ \/\/ library marker [A-Za-z0-9_.:-]+, line \d+/
 @Field static final Pattern LINE_EDGE_WS_PATTERN = ~/(?m)^[ \t]+|[ \t]+$/
 @Field static final Pattern BLANK_LINES_PATTERN = ~/\r?\n(?:\r?\n)+/
@@ -18,6 +18,7 @@ import java.util.zip.GZIPOutputStream
 @Field static final Pattern ISO_FULL_PARSE_PATTERN = ~/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:?\d{2})?)?$/
 @Field static final Pattern SAFE_FILE_NAME_PATTERN = ~/^[a-zA-Z0-9_\-\.]+\.(json|csv)(?:\.gz)?$/
 @Field static final Pattern UNSAFE_LABEL_CHARS_PATTERN = ~/[\r\n<>]/
+@Field static final Pattern FW_VERSION_PATTERN = ~/^\d+\.\d+\.\d+(?:\.\d+)?$/
 @Field static final Pattern MODE_NON_ALNUM_PATTERN = ~/[^a-z0-9]+/
 @Field static final Pattern MODE_EDGE_UNDERSCORE_PATTERN = ~/^_+|_+$/
 @Field static final Pattern LOG_TOKEN_REDACT_PATTERN = Pattern.compile('(?i)(access_token|editor_key|token|api_key|apikey|secret|password|authorization)=([^\\s&",;\']+)')
@@ -334,7 +335,7 @@ void cacheHistoricalDayText(String dateStr, String content) {
 }
 
 String getCriticalAntiFoucCss() {
-    return """:root,[data-theme="light"],[data-hubitat-theme="light"]{--bg-primary:var(--surface-card,#ffffff);--text-primary:var(--text-color,#212529);--text-secondary:var(--text-color-secondary,#6c757d);--border-color:var(--surface-border,#dee2e6)}[data-theme="dark"],[data-hubitat-theme="dark"]{--bg-primary:var(--surface-card,#1e1e24);--text-primary:var(--text-color,#dedede);--text-secondary:var(--text-color-secondary,#9ca3af);--border-color:var(--surface-border,#383842)}.mdl-card{min-height:unset!important;height:auto!important;background:transparent!important;border:none!important;box-shadow:none!important;padding:0!important;margin:0!important;width:100%!important;max-width:100%!important;overflow:visible!important}.mdl-card__supporting-text,.mdl-grid:not(.rc-config-section-card){padding:0!important;margin:0!important;width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow:visible!important}.page-content,.content,.mdl-layout__content{padding-top:0!important;margin-top:0!important}.mdl-cell,[class*="mdl-cell--"]{padding-left:0!important;padding-right:0!important;margin:0!important;width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow:visible!important}.native-config-hidden,a[href*="configPage"]:not(#topGearConfigBtn):not(#openConfigPageBtn),button[name*="toConfigPage"],button[name*="configPage"]:not(#topGearConfigBtn):not(#openConfigPageBtn),input[name*="toConfigPage"],.mdl-cell:has(a[href*="configPage"]:not(#topGearConfigBtn):not(#openConfigPageBtn)):not(:has(#dataCollectionProxyCard)),.mdl-cell:has([name*="toConfigPage"]):not(:has(#dataCollectionProxyCard)){display:none!important;visibility:hidden!important;height:0!important;margin:0!important;padding:0!important}.rc-help-popup{visibility:hidden;opacity:0;pointer-events:none;position:absolute}.rc-modal-overlay:not(.rc-modal-open){display:none!important}"""
+    return """:root,[data-theme="light"],[data-hubitat-theme="light"]{--bg-primary:var(--surface-card,#ffffff);--surface-overlay-fb:var(--surface-overlay,var(--surface-card,#ffffff));--text-primary:var(--text-color,#212529);--text-secondary:var(--text-color-secondary,#6c757d);--border-color:var(--surface-border,#dee2e6)}[data-theme="dark"],[data-hubitat-theme="dark"]{--bg-primary:var(--surface-card,#1e1e24);--surface-overlay-fb:var(--surface-overlay,var(--surface-card,#1e1e24));--text-primary:var(--text-color,#dedede);--text-secondary:var(--text-color-secondary,#9ca3af);--border-color:var(--surface-border,#383842)}.mdl-card{min-height:unset!important;height:auto!important;background:transparent!important;border:none!important;box-shadow:none!important;padding:0!important;margin:0!important;width:100%!important;max-width:100%!important;overflow:visible!important}.mdl-card__supporting-text,.mdl-grid:not(.rc-config-section-card){padding:0!important;margin:0!important;width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow:visible!important}.page-content,.content,.mdl-layout__content{padding-top:0!important;margin-top:0!important}.mdl-cell,[class*="mdl-cell--"]{padding-left:0!important;padding-right:0!important;margin:0!important;width:100%!important;max-width:100%!important;box-sizing:border-box!important;overflow:visible!important}.native-config-hidden,a[href*="configPage"]:not(#topGearConfigBtn):not(#openConfigPageBtn),button[name*="toConfigPage"],button[name*="configPage"]:not(#topGearConfigBtn):not(#openConfigPageBtn),input[name*="toConfigPage"],.mdl-cell:has(a[href*="configPage"]:not(#topGearConfigBtn):not(#openConfigPageBtn)):not(:has(#dataCollectionProxyCard)),.mdl-cell:has([name*="toConfigPage"]):not(:has(#dataCollectionProxyCard)){display:none!important;visibility:hidden!important;height:0!important;margin:0!important;padding:0!important}.rc-help-popup{visibility:hidden;opacity:0;pointer-events:none;position:absolute}.rc-modal-overlay:not(.rc-modal-open){display:none!important}"""
 }
 
 Boolean hasCachedChildViewsSummary() {
@@ -542,7 +543,7 @@ void ensureInitialInstallAndDefaultChild() {
             reconcileChildViewsSummary()
         }
     } catch (Exception e) {
-        log.warn("[Hub Metric Graphing] Failed to auto-create initial 'All metrics' Child Sub-App: ${e.message}")
+        warnLog("Failed to auto-create initial 'All metrics' Child Sub-App: ${e.message}")
     }
 }
 
@@ -903,7 +904,7 @@ def handleApiSaveView() {
             savedViews: getChildViewsSummaryMap(false)
         ]))
     } catch (Exception e) {
-        log.error("[Hub Metric Graphing] handleApiSaveView exception: ${e.message}")
+        errorLog("handleApiSaveView exception: ${e.message}")
         return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([
             success: false,
             error: "Failed to create Graph. Please verify 'Hub Metric Graphing Graph' is installed and OAuth-enabled in Apps Code."
@@ -932,7 +933,7 @@ def handleApiDeleteView() {
             savedViews: getChildViewsSummaryMap(false)
         ]))
     } catch (Exception e) {
-        log.error("[Hub Metric Graphing] handleApiDeleteView exception: ${e.message}")
+        errorLog("handleApiDeleteView exception: ${e.message}")
         return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false]))
     }
 }
@@ -966,7 +967,7 @@ def handleApiToggleEnabled() {
             hubDisabled: hubDisabled
         ]))
     } catch (Exception e) {
-        log.error("[Hub Metric Graphing] handleApiToggleEnabled exception: ${e.message}")
+        errorLog("handleApiToggleEnabled exception: ${e.message}")
         return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Failed to toggle data collection."]))
     }
 }
@@ -1278,7 +1279,7 @@ void persistMeasurementRecord(Map context) {
         int bufCount = WRITE_BUFFER.get(fileName)?.size() ?: 0
         debugLog("persistMeasurementRecord: Sampled ${timestamp} -> ${flushed ? 'flushed to ' + fileName : 'buffered in RAM (' + bufCount + '/5)'}")
     } catch (Exception e) {
-        log.error("[Hub Metric Graphing] persistMeasurementRecord exception: ${e.message}")
+        errorLog("persistMeasurementRecord exception: ${e.message}")
     }
 }
 

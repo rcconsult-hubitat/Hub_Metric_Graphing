@@ -2,6 +2,11 @@
 
 All notable user-facing changes to **Hub Metric Graphing** (`rcHubMetricGraph`) are documented in this file.
 
+## [1.2.2] - 2026-12-07
+
+- **Cleaner Help Popovers & Dialogs**: Upgraded inline **(?)** tooltips, the **Overview & Quick Guide** popover, and confirmation modals to native Hubitat UI2 overlay and dialog styling with keyboard dismissal and improved light/dark contrast.
+- **Unified Metric & Annotation Editor Styling**: Standardized compact custom-label inputs, reset buttons, dropdown sizing, and toggle-to-icon spacing across metric and event-annotation rows in light and dark themes.
+
 ## [1.2.1] - 2026-12-06
 
 - **Hubitat Temperature (`°C` / `°F`) & `12h`/`24h` Clock Alignment**: Graph timelines, tooltips, `Live Values`, SVG exports, and CSV exports/imports now automatically honor your Hubitat **Celsius / Fahrenheit** temperature scale and **12-hour / 24-hour** clock setting while keeping stored history in canonical `°C`.
