@@ -38,8 +38,8 @@ The parent app subscribes to hub location events and monitors internal hub/radio
 ### 4. Modular Parent / Child Graph Architecture, Speed & Endpoint Security
 - **Modular Apps & Libraries**: Split cleanly across 2 apps (`Hub Metric Graphing` and `Hub Metric Graphing Graph`) and 6 `#include` libraries (`DashboardUI`, `PageUI`, `Storage`, `ViewChartUI`, `ViewEditorHTML`, `ViewEditorInit`) for fast compilation, automatic first-open install persistence (including a default `All metrics` Graph), and prewarmed immutable CSS/JS asset bundles.
 - **Parent & Child Graph Isolation**: Each saved Graph is an independent child app with its own isolated OAuth `access_token` and `editor_key`, interactive Chart.js editor/fullscreen endpoint, and `2x` HiDPI SVG export endpoint.
-- **Fast Multi-Month Loading & Multi-Tier Caching**: Combines a batched multi-day API (`/api/filesBatch`), a 45-day server RAM historical cache, immutable HTTP caching on versioned CSS/JS bundles and completed daily archives, and a **browser IndexedDB day cache** (automatically invalidated via `dataRevision` whenever data is imported, backfilled, or cleared) with progressive rendering and flash-free theme startup.
-- **Hardened Endpoints & Log Hygiene**: Enforces constant-time token validation (`MessageDigest.isEqual`), strict filename allowlist patterns, HTML/JSON sanitization, a 20 MB GZIP decompression ceiling, and automatic credential/token redaction in logs (with 30-minute automatic debug shutoff).
+- **Fast Multi-Month Loading & Multi-Tier Caching**: Combines a batched multi-day API (`/api/filesBatch`) with incremental live/today deltas, 45-day raw and 90-entry pre-downsampled (`5m`/`15m`/`60m`) server RAM caches, immutable HTTP caching on versioned CSS/JS bundles and completed daily archives, a **browser IndexedDB day cache** (automatically invalidated via `dataRevision` on import, backfill, or clear), and progressive Chart.js canvas reuse.
+- **Hardened Security, Reverse-Proxy Support & Log Hygiene**: Enforces constant-time OAuth validation (`MessageDigest.isEqual`) with `403` `editor_key` privilege separation on mutating routes, origin/subpath-relative URL resolution for HTTPS and reverse proxies, Subresource Integrity (`SRI` SHA-384 hashes) on CDN scripts, `same-origin` referrer policy, CSV formula-injection escaping, strict filename/parameter allowlists, a 20 MB GZIP decompression ceiling, and automatic credential redaction in logs (with 30-minute debug log auto-shutoff).
 
 ---
 
@@ -95,10 +95,10 @@ The **Metrics to Collect** section includes a Hubitat UI2 metric picker with a l
 - **Graph Management**:
   - View (with configuration summary pills, **Visible Graphs**, and **Event Annotations** summary per card), click to open, or **Delete** saved **Hub Metric Graphing Graph** instances.
   - Create a new Graph by entering an optional label and clicking **Save** or **Save and Open Graph**.
-- **Live Values**: Real-time table showing the latest sampled reading for every enabled metric, formatted with your Hubitat `12h`/`24h` time format, `°C`/`°F` temperature scale, and browser-locale thousand/decimal markers.
+- **Live Values**: Real-time sortable Hubitat UI2 table (sorted alphabetically by default) showing the latest sampled reading for every enabled metric, formatted with your Hubitat `12h`/`24h` time format, `°C`/`°F` temperature scale, and browser-locale thousand/decimal markers.
 - **File Management**:
-  - **Export Metric Data**: Select any recorded `From` / `To` date range and download combined records as **JSON** (canonical `°C`) or **CSV** (matching your hub's `°C`/`°F` unit header, including event annotations).
-  - **Import Metric Data**: Upload external `.json` or `.csv` backups into Hubitat File Manager (merges by timestamp and automatically normalizes `Temperature (°F)` CSV columns into canonical `°C`).
+  - **Export Metric Data**: Select any recorded `From` / `To` date range and download combined records as compact **JSON** (JSON Lines, canonical `°C`) or **CSV** (matching your hub's `°C`/`°F` unit header, including event annotations).
+  - **Import Metric Data**: Upload external `.json` (compact JSON Lines / Columnar Delta v2) or `.csv` backups into Hubitat File Manager (merges by timestamp and automatically normalizes `Temperature (°F)` CSV columns into canonical `°C`).
   - **Import Events Retroactively**: Scans Hubitat's Location Event log and local backup records to backfill past reboots, firmware updates, cloud backups/failures, local backups, mode changes, and Zigbee radio on/off events into existing daily metric files with live progress status (`✓ Backfilled X events (Y days)`). *(Note: Wi-Fi, Ethernet, Z-Wave, and Matter on/off events are recorded live going forward, as Hubitat does not retain historical timestamps for them.)*
   - **Hubitat File Manager**: Quick shortcut to `/hub/fileManager`.
   - **Reset Storage (`Clear All Data`)**: Confirmation-protected wipe of all `rc_hub_metrics_*` files and caches.
@@ -146,7 +146,7 @@ Every Graph provides ready-to-copy **Fullscreen** (interactive Chart.js) and **S
 | :--- | :--- | :--- | :--- |
 | `access_token` | OAuth token *(required)* | — | Child Graph OAuth token. |
 | `id` | Child App ID *(optional)* | — | Uses saved Graph settings (Shortlink mode). Omit `id` to apply query overrides below. |
-| `metrics` | Comma-separated keys | Saved metrics | Metric keys in display order (e.g., `freeOs,cpuAvg,freeJava,dbSize`). |
+| `metrics` | Comma-separated keys | — *(required when `id` is omitted)* | Metric keys in display order (e.g., `freeOs,cpuAvg,freeJava,dbSize`). |
 | `preset` | `day`, `week`, `month`, `year`, `custom` | `month` | Time window preset to load. |
 | `fromDate` / `toDate` | `YYYY-MM-DD` | — | Start and end dates when `preset=custom`. |
 | `granularity` | `1`, `5`, `15`, `60` | `60` | Aggregation interval in minutes (`1` = Raw 1m, `60` = 1-Hour Average). |

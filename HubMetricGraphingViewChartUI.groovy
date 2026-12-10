@@ -71,10 +71,17 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             }
             for (var i = 0; i < rawPoints.length; i++) {
                 var p = rawPoints[i];
-                if (p.epoch - bucketEpoch < intervalMs) {
+                if (p._g === intervalMin) {
+                    if (bucket.length > 0) { flushBucket(bucket); bucket = []; }
+                    aggregated.push(p);
+                    bucketEpoch = p.epoch + intervalMs;
+                } else if (bucket.length === 0) {
+                    bucket = [p];
+                    bucketEpoch = p.epoch;
+                } else if (p.epoch - bucketEpoch < intervalMs) {
                     bucket.push(p);
                 } else {
-                    if (bucket.length > 0) flushBucket(bucket);
+                    flushBucket(bucket);
                     bucket = [p];
                     bucketEpoch = p.epoch;
                 }
@@ -914,6 +921,7 @@ String getChildStandaloneBundleJs() {
         b.append("if (boot && boot.hubTimeFormat) window._rcHubTimeFormat = boot.hubTimeFormat;\n")
         b.append(stripLibraryMarkers("""
                 var StandaloneApp = Object.assign({
+                    isStandaloneEndpoint: true,
                     dataRevision: 1,
                     chartInstances: {},
                     loadedDataPoints: [],
@@ -941,13 +949,19 @@ String getChildStandaloneBundleJs() {
                         this.startLivePolling();
                         this.setupVisibilityListener();
                         var fsResizeTimer = null;
-                        window.addEventListener('resize', function() {
+                        if (window._rcStandaloneResizeCleanup) window._rcStandaloneResizeCleanup();
+                        var onFsResize = function() {
                             if (fsResizeTimer) clearTimeout(fsResizeTimer);
                             fsResizeTimer = setTimeout(function() {
                                 fsResizeTimer = null;
                                 self.renderAllCharts();
                             }, 100);
-                        });
+                        };
+                        window.addEventListener('resize', onFsResize);
+                        window._rcStandaloneResizeCleanup = function() {
+                            if (fsResizeTimer) clearTimeout(fsResizeTimer);
+                            window.removeEventListener('resize', onFsResize);
+                        };
                     },
         """))
         b.append(pBoot.dataAndLiveJs ?: "")
@@ -1014,9 +1028,9 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
         pendingLines      : pendingLines,
         savedConfig       : (savedConfigMap ?: [:]),
         collectionDisabled: collectionDisabled
-    ]).replace("</script>", "<\\/script>")
+    ]).replaceAll("(?i)</script", "<\\\\/script")
 
-    String parentStaticVer = (boot.staticVersion ?: "v74").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v77").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricStandalone_${CHILD_STATIC_VERSION}"
     String relCssUrl = "api/asset?k=child_css&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&access_token=${tokenEnc}"
@@ -1073,6 +1087,7 @@ String getChildSvgBundleJs() {
         b.append("if (boot && boot.hubTimeFormat) window._rcHubTimeFormat = boot.hubTimeFormat;\n")
         b.append(stripLibraryMarkers("""
                 var SvgExportApp = Object.assign({
+                    isStandaloneEndpoint: true,
                     dataRevision: 1,
                     loadedDataPoints: [],
                     metricColors: {},
@@ -1097,13 +1112,19 @@ String getChildSvgBundleJs() {
                         this.startLivePolling();
                         this.setupVisibilityListener();
                         var fsResizeTimer = null;
-                        window.addEventListener('resize', function() {
+                        if (window._rcSvgResizeCleanup) window._rcSvgResizeCleanup();
+                        var onSvgResize = function() {
                             if (fsResizeTimer) clearTimeout(fsResizeTimer);
                             fsResizeTimer = setTimeout(function() {
                                 fsResizeTimer = null;
                                 self.renderAllCharts();
                             }, 100);
-                        });
+                        };
+                        window.addEventListener('resize', onSvgResize);
+                        window._rcSvgResizeCleanup = function() {
+                            if (fsResizeTimer) clearTimeout(fsResizeTimer);
+                            window.removeEventListener('resize', onSvgResize);
+                        };
                     },
         """))
         b.append(pBoot.dataAndLiveJs ?: "")
@@ -1352,9 +1373,9 @@ String generateSvgHtml(Map savedConfigMap = null) {
         pendingLines      : pendingLines,
         savedConfig       : (savedConfigMap ?: [:]),
         collectionDisabled: collectionDisabled
-    ]).replace("</script>", "<\\/script>")
+    ]).replaceAll("(?i)</script", "<\\\\/script")
 
-    String parentStaticVer = (boot.staticVersion ?: "v74").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v77").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricSvg_${CHILD_STATIC_VERSION}"
     String relJsUrl = "api/asset?k=svg_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"

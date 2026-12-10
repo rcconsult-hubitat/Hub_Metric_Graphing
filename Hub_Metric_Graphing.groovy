@@ -8,7 +8,7 @@ import java.util.zip.GZIPOutputStream
 @Field static ConcurrentHashMap<String, Map> MEMORY_CACHE = new ConcurrentHashMap<String, Map>()
 @Field static ConcurrentHashMap<String, List<String>> WRITE_BUFFER = new ConcurrentHashMap<String, List<String>>()
 @Field static ConcurrentHashMap<String, Map> BACKFILL_STATUS = new ConcurrentHashMap<String, Map>()
-@Field static final String STATIC_BUNDLE_VERSION = "v74"
+@Field static final String STATIC_BUNDLE_VERSION = "v77"
 @Field static final Pattern LIB_MARKER_PATTERN = ~/ \/\/ library marker [A-Za-z0-9_.:-]+, line \d+/
 @Field static final Pattern LINE_EDGE_WS_PATTERN = ~/(?m)^[ \t]+|[ \t]+$/
 @Field static final Pattern BLANK_LINES_PATTERN = ~/\r?\n(?:\r?\n)+/
@@ -84,25 +84,29 @@ String sanitizeLogMessage(String msg) {
     if (curTok && clean.contains(curTok)) {
         clean = clean.replace(curTok, "[REDACTED]")
     }
+    String curEdKey = state?.editorKey as String
+    if (curEdKey && clean.contains(curEdKey)) {
+        clean = clean.replace(curEdKey, "[REDACTED]")
+    }
     return clean
 }
 
 void debugLog(String msg) {
     if (isDebugEnabled()) {
-        log.debug("[Hub Metric Graphing] ${sanitizeLogMessage(msg)}")
+        log.debug("[Hub Metric Graphing #${app.id}] ${sanitizeLogMessage(msg)}")
     }
 }
 
 void warnLog(String msg) {
-    log.warn("[Hub Metric Graphing] ${sanitizeLogMessage(msg)}")
+    log.warn("[Hub Metric Graphing #${app.id}] ${sanitizeLogMessage(msg)}")
 }
 
 void errorLog(String msg) {
-    log.error("[Hub Metric Graphing] ${sanitizeLogMessage(msg)}")
+    log.error("[Hub Metric Graphing #${app.id}] ${sanitizeLogMessage(msg)}")
 }
 
 void logsOff() {
-    log.info("[Hub Metric Graphing] Debug logging automatically disabled after 30 minutes.")
+    log.info("[Hub Metric Graphing #${app.id}] Debug logging automatically disabled after 30 minutes.")
     app.updateSetting("enableDebug", [value: "false", type: "bool"])
 }
 
@@ -121,6 +125,24 @@ Boolean isConstantTimeTokenValid(String providedToken) {
     return isTokenMatch(state.accessToken as String, providedToken)
 }
 
+void ensureParentTokens() {
+    if (!state.accessToken) {
+        try {
+            createAccessToken()
+        } catch (Exception e) {
+            warnLog("Failed to generate OAuth token (verify OAuth is enabled in Apps Code): ${e.message}")
+        }
+    }
+    if (!state.editorKey) {
+        state.editorKey = UUID.randomUUID().toString().replace("-", "")
+    }
+}
+
+Boolean isParentEditorKeyValid(String providedKey) {
+    ensureParentTokens()
+    return isTokenMatch(state.editorKey as String, providedKey)
+}
+
 Boolean isSafeFilename(String fileName) {
     return (fileName != null && !fileName.contains("..") && (fileName ==~ SAFE_FILE_NAME_PATTERN))
 }
@@ -133,6 +155,7 @@ void appButtonHandler(String btn) {
     if (btn == "regenerateTokenBtn") {
         try {
             state.accessToken = null
+            state.editorKey = UUID.randomUUID().toString().replace("-", "")
             createAccessToken()
             getChildApps()?.each { child ->
                 try {
@@ -298,12 +321,34 @@ Integer getDataRevision() {
 void evictHistoricalDayCache(String dateStr = null) {
     if (dateStr) {
         MEMORY_CACHE.remove("histDayText_${dateStr}")
+        MEMORY_CACHE.remove("histDayGran_5_${dateStr}")
+        MEMORY_CACHE.remove("histDayGran_15_${dateStr}")
+        MEMORY_CACHE.remove("histDayGran_60_${dateStr}")
         return
     }
     List<String> keys = new ArrayList<String>(MEMORY_CACHE.keySet())
     keys.each { String k ->
-        if (k != null && k.startsWith("histDayText_")) {
+        if (k != null && (k.startsWith("histDayText_") || k.startsWith("histDayGran_"))) {
             MEMORY_CACHE.remove(k)
+        }
+    }
+}
+
+void cacheHistoricalDownsampledText(String cacheKey, String content) {
+    if (!cacheKey || !content) return
+    long nowTime = now()
+    MEMORY_CACHE.put(cacheKey, [time: nowTime, data: content])
+    List<Map.Entry<String, Map>> granEntries = []
+    MEMORY_CACHE.entrySet().each { entry ->
+        if (entry.key != null && entry.key.startsWith("histDayGran_")) {
+            granEntries << entry
+        }
+    }
+    if (granEntries.size() > 90) {
+        granEntries.sort { a, b -> ((a.value?.time ?: 0L) as Long) <=> ((b.value?.time ?: 0L) as Long) }
+        int toRemove = granEntries.size() - 90
+        for (int i = 0; i < toRemove; i++) {
+            MEMORY_CACHE.remove(granEntries[i].key)
         }
     }
 }
@@ -550,13 +595,7 @@ void ensureInitialInstallAndDefaultChild() {
 void installed() {
     debugLog("installed() called.")
     state.installCommitted = true
-    if (!state.accessToken) {
-        try {
-            createAccessToken()
-        } catch (Exception e) {
-            warnLog("Failed to generate OAuth token (verify OAuth is enabled in Apps Code): ${e.message}")
-        }
-    }
+    ensureParentTokens()
     if (!state.initialSetupComplete) {
         ensureInitialInstallAndDefaultChild()
     } else {
@@ -568,20 +607,24 @@ void updated() {
     debugLog("updated() called.")
     state.installCommitted = true
     flushWriteBuffer()
-    if (!state.accessToken) {
-        try {
-            createAccessToken()
-        } catch (Exception e) {
-            warnLog("Failed to generate OAuth token (verify OAuth is enabled in Apps Code): ${e.message}")
-        }
-    }
+    ensureParentTokens()
     unschedule()
     unsubscribe()
     initialize()
 }
 
+void uninstalled() {
+    debugLog("uninstalled() called.")
+    unschedule()
+    unsubscribe()
+    MEMORY_CACHE.clear()
+    WRITE_BUFFER.clear()
+    BACKFILL_STATUS.remove((app?.id ?: 0).toString())
+}
+
 void initialize() {
     debugLog("initialize() started.")
+    ensureParentTokens()
     flushWriteBuffer()
     MEMORY_CACHE.clear()
     if (state.knownDates == null) state.knownDates = []
@@ -632,6 +675,7 @@ void handleSystemStart(evt) {
         }
     }
     MEMORY_CACHE.remove("__prewarm_queued_${STATIC_BUNDLE_VERSION}")
+    MEMORY_CACHE.remove("lastMetaAnnotationCheck")
     scheduleStaticPrewarm(10)
     runIn(30, "nightlyGzipCleanup")
 }
@@ -846,6 +890,21 @@ void addHubAnnotation(long epoch, String timeLabel, String label, String type, S
     }
 }
 
+Boolean isLoopbackHtmlOrLoginBody(String str) {
+    if (!str) return false
+    String lower = str.take(256).toLowerCase()
+    return lower.contains("<!doctype html") || lower.contains("<html") || lower.contains("action=\"/login\"") || lower.contains("action='/login'")
+}
+
+void warnLoopbackAuthBlockedOnce(String endpointLabel, def statusCode) {
+    long nowTime = now()
+    Map prev = MEMORY_CACHE.get("lastLoopbackAuthWarn")
+    if (prev == null || (nowTime - ((prev.time ?: 0L) as Long)) >= 3600000L) {
+        MEMORY_CACHE.put("lastLoopbackAuthWarn", [time: nowTime, data: true])
+        warnLog("Loopback diagnostic endpoint '${endpointLabel}' returned login/auth response (HTTP ${statusCode ?: '200 HTML'}); check Hub Login Security settings if hub metrics stop updating.")
+    }
+}
+
 String fetchEndpoint(String path, long ttlMs = 15000) {
     long nowTime = now()
     Map cached = MEMORY_CACHE.get(path)
@@ -854,13 +913,15 @@ String fetchEndpoint(String path, long ttlMs = 15000) {
     }
 
     try {
-        Map params = [uri: "http://127.0.0.1:8080${path}", timeout: 3, textParser: true]
+        Map reqParams = [uri: "http://127.0.0.1:8080${path}", timeout: 3, textParser: true]
         String result = null
-        httpGet(params) { resp ->
+        httpGet(reqParams) { resp ->
             if (resp && resp.data) {
                 String str = resp.data.toString().trim()
-                if (!str.toLowerCase().contains("<!doctype html") && !str.toLowerCase().contains("<html")) {
+                if (!isLoopbackHtmlOrLoginBody(str)) {
                     result = str
+                } else {
+                    warnLoopbackAuthBlockedOnce(path, resp.status)
                 }
             }
         }
@@ -888,13 +949,19 @@ def handleApiSaveView() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
         return render(status: 401, text: "Unauthorized")
     }
+    def reqData = request.JSON
+    String edKey = (params.editor_key ?: (reqData instanceof Map ? reqData.editor_key : null)) as String
+    if (!isParentEditorKeyValid(edKey)) {
+        warnLog("Rejected forbidden /api/views/save request (invalid or missing editor_key).")
+        return render(status: 403, contentType: "application/json", data: '{"success":false,"error":"Forbidden"}')
+    }
     try {
         if (state.nextViewId == null) state.nextViewId = 1
         int viewNum = (state.nextViewId as Integer)
         state.nextViewId = viewNum + 1
 
         def childApp = addChildApp("rcHubMetricGraph", "Hub Metric Graphing Graph", "Graph #${viewNum}", [:])
-        Map viewConfig = childApp.saveViewConfigFromParent(request.JSON, viewNum)
+        Map viewConfig = childApp.saveViewConfigFromParent(reqData, viewNum)
         updateCachedChildViewEntry(childApp.id as Long, viewConfig)
 
         debugLog("Created Child Sub-App '${viewConfig.label}' with Hubitat App ID #${childApp.id}")
@@ -916,8 +983,13 @@ def handleApiDeleteView() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
         return render(status: 401, text: "Unauthorized")
     }
+    def reqData = request.JSON
+    String edKey = (params.editor_key ?: (reqData instanceof Map ? reqData.editor_key : null)) as String
+    if (!isParentEditorKeyValid(edKey)) {
+        warnLog("Rejected forbidden /api/views/delete request (invalid or missing editor_key).")
+        return render(status: 403, contentType: "application/json", data: '{"success":false,"error":"Forbidden"}')
+    }
     try {
-        def reqData = request.JSON
         String viewIdStr = (reqData?.id ?: params.id ?: "").toString().trim()
         if (viewIdStr && viewIdStr.isNumber()) {
             Long childAppId = viewIdStr.toLong()
@@ -942,8 +1014,13 @@ def handleApiToggleEnabled() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
         return render(status: 401, contentType: "application/json", data: '{"success":false,"error":"Unauthorized"}')
     }
+    Map reqData = (request.JSON instanceof Map) ? (Map) request.JSON : [:]
+    String edKey = (params.editor_key ?: reqData?.editor_key) as String
+    if (!isParentEditorKeyValid(edKey)) {
+        warnLog("Rejected forbidden /api/toggleEnabled request (invalid or missing editor_key).")
+        return render(status: 403, contentType: "application/json", data: '{"success":false,"error":"Forbidden"}')
+    }
     try {
-        Map reqData = (request.JSON instanceof Map) ? (Map) request.JSON : [:]
         Boolean hubDisabled = (app.hasProperty("disabled") && app.disabled == true)
         Boolean curEnabled = (settings?.enableCollection != false) && !hubDisabled
         Boolean nextEnabled = (reqData.enabled != null) ? (reqData.enabled == true) : !curEnabled
@@ -953,12 +1030,12 @@ def handleApiToggleEnabled() {
             flushWriteBuffer()
             unschedule("takeMeasurement")
             unschedule("nightlyGzipCleanup")
-            log.info("[Hub Metric Graphing] Data collection disabled (via UI).")
+            log.info("[Hub Metric Graphing #${app.id}] Data collection disabled (via UI).")
         } else {
             schedule("0 * * ? * *", "takeMeasurement")
             schedule("0 2 0 * * ?", "nightlyGzipCleanup")
             runIn(1, "takeMeasurement")
-            log.info("[Hub Metric Graphing] Data collection enabled (via UI).")
+            log.info("[Hub Metric Graphing #${app.id}] Data collection enabled (via UI).")
         }
         return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([
             success    : true,
@@ -987,7 +1064,6 @@ Map fetchCurrentMetricValues() {
         metrics.putAll((Map) state.latestMetrics)
         MEMORY_CACHE.put("latestMetrics", [time: now(), data: new LinkedHashMap(state.latestMetrics as Map)])
     }
-    metrics.remove("lastRead")
 
     try {
         metrics.uptime = (location.hub?.uptime != null) ? location.hub.uptime : (metrics.uptime ?: 0)
@@ -1027,9 +1103,6 @@ void takeMeasurement() {
 
     Map lastMetaCheck = MEMORY_CACHE.get("lastMetaAnnotationCheck")
     Boolean needMetaCheck = (lastMetaCheck == null || (nowTime - ((lastMetaCheck.time ?: 0L) as Long)) >= 290000L)
-    if (needMetaCheck) {
-        MEMORY_CACHE.put("lastMetaAnnotationCheck", [time: nowTime, data: true])
-    }
 
     Boolean needMemory = (settings?.trackFreeOs != false || settings?.trackCpuAvg != false || settings?.trackTotalJava != false || settings?.trackFreeJava != false || settings?.trackDirectJava != false)
     Boolean needDb = (settings?.trackDatabaseSize != false)
@@ -1079,66 +1152,56 @@ void takeMeasurement() {
     }
 }
 
-void handleAsyncMemoryResponse(response, Map context) {
-    if (response && response.status == 200 && response.data) {
-        context.memoryText = response.data.toString().trim()
-    } else {
-        debugLog("Async memory endpoint returned status ${response?.status}")
+String extractValidAsyncBody(response, String endpointLabel) {
+    Integer st = response?.status as Integer
+    if (st in [301, 302, 303, 307, 401, 403]) {
+        warnLoopbackAuthBlockedOnce(endpointLabel, st)
+        return null
     }
+    if (response && st == 200 && response.data) {
+        String txt = response.data.toString().trim()
+        if (isLoopbackHtmlOrLoginBody(txt)) {
+            warnLoopbackAuthBlockedOnce(endpointLabel, st)
+            return null
+        }
+        return txt
+    }
+    debugLog("Async ${endpointLabel} endpoint returned status ${st}")
+    return null
+}
+
+void handleAsyncMemoryResponse(response, Map context) {
+    context.memoryText = extractValidAsyncBody(response, "/hub/advanced/freeOSMemoryLast")
     checkAsyncCompletion(context)
 }
 
 void handleAsyncDbResponse(response, Map context) {
-    if (response && response.status == 200 && response.data) {
-        context.dbText = response.data.toString().trim()
-    } else {
-        debugLog("Async dbSize endpoint returned status ${response?.status}")
-    }
+    context.dbText = extractValidAsyncBody(response, "/hub/advanced/databaseSize")
     checkAsyncCompletion(context)
 }
 
 void handleAsyncTempResponse(response, Map context) {
-    if (response && response.status == 200 && response.data) {
-        context.tempText = response.data.toString().trim()
-    } else {
-        debugLog("Async internalTempCelsius endpoint returned status ${response?.status}")
-    }
+    context.tempText = extractValidAsyncBody(response, "/hub/advanced/internalTempCelsius")
     checkAsyncCompletion(context)
 }
 
 void handleAsyncPingResponse(response, Map context) {
-    if (response && response.status == 200 && response.data) {
-        context.pingText = response.data.toString().trim()
-    } else {
-        debugLog("Async gateway ping endpoint returned status ${response?.status}")
-    }
+    context.pingText = extractValidAsyncBody(response, "/hub/networkTest/ping/gateway")
     checkAsyncCompletion(context)
 }
 
 void handleAsyncNetworkConfigResponse(response, Map context) {
-    if (response && response.status == 200 && response.data) {
-        context.networkConfigText = response.data.toString().trim()
-    } else {
-        debugLog("Async networkConfiguration endpoint returned status ${response?.status}")
-    }
+    context.networkConfigText = extractValidAsyncBody(response, "/hub2/networkConfiguration")
     checkAsyncCompletion(context)
 }
 
 void handleAsyncHubDataResponse(response, Map context) {
-    if (response && response.status == 200 && response.data) {
-        context.hubDataText = response.data.toString().trim()
-    } else {
-        debugLog("Async hubData endpoint returned status ${response?.status}")
-    }
+    context.hubDataText = extractValidAsyncBody(response, "/hub2/hubData")
     checkAsyncCompletion(context)
 }
 
 void handleAsyncLocalBackupsResponse(response, Map context) {
-    if (response && response.status == 200 && response.data) {
-        context.localBackupsText = response.data.toString().trim()
-    } else {
-        debugLog("Async localBackups endpoint returned status ${response?.status}")
-    }
+    context.localBackupsText = extractValidAsyncBody(response, "/hub2/localBackups")
     checkAsyncCompletion(context)
 }
 
@@ -1177,10 +1240,26 @@ void persistMeasurementRecord(Map context) {
         if (context.localBackupsText) {
             evaluateLocalBackupsAnnotations(context.localBackupsText as String, nowTime, timestamp)
         }
+        if (context.needMetaCheck && (context.networkConfigText || context.hubDataText || context.localBackupsText)) {
+            MEMORY_CACHE.put("lastMetaAnnotationCheck", [time: nowTime, data: true])
+        }
+
+        Map prevLatest = (MEMORY_CACHE.get("latestMetrics")?.data instanceof Map)
+            ? (Map) MEMORY_CACHE.get("latestMetrics").data
+            : ((state.latestMetrics instanceof Map) ? (Map) state.latestMetrics : [:])
 
         Map compactEntry = [
-            e: nowTime, u: 0, fo: 0.0, ca: 0.0, tj: 0.0,
-            fj: 0.0, dj: 0.0, db: 0.0, ls: 0.0, gp: 0.0, pl: 0.0, pj: 0.0, tp: 0.0, a: ""
+            e: nowTime, u: 0,
+            fo: ((prevLatest.freeOs ?: 0.0) as Double),
+            ca: ((prevLatest.cpuAvg ?: 0.0) as Double),
+            tj: ((prevLatest.totalJava ?: 0.0) as Double),
+            fj: ((prevLatest.freeJava ?: 0.0) as Double),
+            dj: ((prevLatest.directJava ?: 0.0) as Double),
+            db: ((prevLatest.dbSize ?: 0.0) as Double),
+            ls: ((prevLatest.storageSize ?: 0.0) as Double),
+            gp: 0.0, pl: 0.0, pj: 0.0,
+            tp: ((prevLatest.temp ?: 0.0) as Double),
+            a: ""
         ]
 
         try {

@@ -1,12 +1,12 @@
 {
   "packageName": "Hub Metric Graphing",
   "author": "Rasmus Christiansen",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "minimumHEVersion": "2.4.0",
-  "dateReleased": "2026-12-07",
+  "dateReleased": "2026-12-10",
   "licenseFile": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/LICENSE",
   "documentationLink": "https://github.com/rcconsult-hubitat/Hub_Metric_Graphing#readme",
-  "releaseNotes": "v1.2.2: Unified Hubitat UI2 styling across help popovers, metric and annotation rows, custom-label inputs, toggle spacing, and confirmation dialogs for crisp readability across light and dark themes.",
+  "releaseNotes": "v1.3.0: Faster multi-month graph loading with instant repeat opens, sortable Hubitat UI2 Live Values table, improved reverse-proxy and Hub Login Security reliability, smoother Parent/Graph navigation, and spreadsheet-safe CSV exports.",
   "bundles": [
     {
       "id": "2b3c4d5e-2000-4b6c-9d0e-1f2a3b4c5d00",

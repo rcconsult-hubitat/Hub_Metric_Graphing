@@ -20,6 +20,10 @@ window._rcHubTimeFormat = '${timeFmt}';
 function escapeHtml(str) { if (!str) return ''; return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
 window.initHubitatPrimeSwitches = function(rootEl) {
 var root = rootEl || document;
+if (!window._pvSwitchFormFlushBound) {
+window._pvSwitchFormFlushBound = true;
+document.addEventListener('submit', function() { document.querySelectorAll('.p-inputswitch').forEach(function(sw) { if (sw._pvSyncState) sw._pvSyncState(); }); }, true);
+}
 root.querySelectorAll('label.mdl-switch').forEach(function(swLabel) {
 if (swLabel.closest && swLabel.closest('#rcModernMetricSelector')) return;
 var cb = swLabel.querySelector('input[type="checkbox"]'); if (!cb) return;
@@ -33,7 +37,9 @@ pvSwitch.style.position = 'relative';
 cb.classList.remove('mdl-switch__input'); cb.classList.add('p-inputswitch-input');
 cb.setAttribute('role', 'switch'); cb.setAttribute('aria-checked', isChecked ? 'true' : 'false'); cb.setAttribute('data-pc-section', 'input');
 var slider = document.createElement('span'); slider.className = 'p-inputswitch-slider'; slider.setAttribute('data-pc-section', 'slider');
-swLabel.parentNode.insertBefore(rowWrap, swLabel); pvSwitch.appendChild(cb); pvSwitch.appendChild(slider); rowWrap.appendChild(pvSwitch);
+swLabel.parentNode.insertBefore(rowWrap, swLabel);
+swLabel.querySelectorAll('input[type="hidden"]').forEach(function(hid) { rowWrap.appendChild(hid); });
+pvSwitch.appendChild(cb); pvSwitch.appendChild(slider); rowWrap.appendChild(pvSwitch);
 if (labelHtml) {
 var newLbl = document.createElement('label'); if (cb.id) newLbl.setAttribute('for', cb.id);
 newLbl.className = 'ml-1 cursor-pointer pl-2 rc-pv-switch-label'; newLbl.innerHTML = labelHtml; rowWrap.appendChild(newLbl);
@@ -44,11 +50,20 @@ root.querySelectorAll('.p-inputswitch').forEach(function(pvSwitch) {
 if (pvSwitch._pvSwitchBound || (pvSwitch.closest && pvSwitch.closest('#rcModernMetricSelector'))) return;
 pvSwitch._pvSwitchBound = true;
 var cb = pvSwitch.querySelector('input[type="checkbox"]'); if (!cb) return;
+function syncHiddenBoolInputs(checked) {
+var rawNm = String(cb.getAttribute('name') || cb.getAttribute('id') || ''), lbIdx = rawNm.indexOf('['), rbIdx = rawNm.lastIndexOf(']');
+var settingKey = (lbIdx > 0 && rbIdx > lbIdx) ? rawNm.substring(lbIdx + 1, rbIdx) : rawNm;
+if (!settingKey) return;
+var valStr = checked ? 'true' : 'false';
+document.querySelectorAll('input[type="hidden"][name="settings[' + settingKey + ']"], input[type="hidden"][name="' + settingKey + '"]').forEach(function(hid) { hid.value = valStr; hid.setAttribute('value', valStr); });
+}
 function syncSwitchState() {
 var checked = Boolean(cb.checked);
 pvSwitch.classList.toggle('p-highlight', checked); pvSwitch.setAttribute('data-p-highlight', checked ? 'true' : 'false'); cb.setAttribute('aria-checked', checked ? 'true' : 'false');
+syncHiddenBoolInputs(checked);
 }
-cb.addEventListener('change', syncSwitchState); syncSwitchState();
+pvSwitch._pvSyncState = syncSwitchState;
+cb.addEventListener('change', syncSwitchState); cb.addEventListener('click', function() { setTimeout(syncSwitchState, 0); }); syncSwitchState();
 });
 };
 window.initHubitatPrimeDropdowns = function(rootEl) {
@@ -71,6 +86,7 @@ if (dd._pvPosition) dd._pvPosition();
 root.querySelectorAll('select').forEach(function(sel) {
 if (sel.multiple) return;
 if (sel._pvDropdown) { if (sel._pvSync) sel._pvSync(); return; }
+document.querySelectorAll('body > .p-dropdown-panel').forEach(function( staleP ) { if (staleP._pvSelect && !staleP._pvSelect.isConnected) { try { staleP.remove(); } catch (eRm) {} } });
 var isCompact = Boolean(sel.closest('.rc-export-date-range') || sel.classList.contains('rc-pv-select-compact'));
 var dd = document.createElement('div');
 dd.className = 'p-dropdown p-component p-inputwrapper p-inputwrapper-filled border-round-3xl ' + (isCompact ? 'rc-pv-dropdown-compact' : 'w-full');
@@ -88,7 +104,7 @@ itemsWrapper.style.maxHeight = '220px'; itemsWrapper.style.overflowY = 'auto';
 var ul = document.createElement('ul'); ul.className = 'p-dropdown-items'; ul.setAttribute('role', 'listbox'); ul.setAttribute('data-pc-section', 'list');
 itemsWrapper.appendChild(ul); panel.appendChild(itemsWrapper); document.body.appendChild(panel);
 sel.classList.add('p-hidden-accessible'); sel.style.display = 'none'; sel.parentNode.insertBefore(dd, sel.nextSibling);
-sel._pvDropdown = dd; dd._pvPanel = panel;
+sel._pvDropdown = dd; dd._pvPanel = panel; panel._pvSelect = sel;
 function syncFromSelect() {
 var selectedOpt = sel.options[sel.selectedIndex] || sel.options[0];
 labelSpan.textContent = selectedOpt ? selectedOpt.textContent : '';
@@ -165,8 +181,8 @@ bodyParams.set('id', targetId);
 bodyParams.set('formAction', 'update');
 if (!bodyParams.get('_action_update')) bodyParams.set('_action_update', 'Done');
 fetch('/installedapp/update/json', {
-method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' }, body: bodyParams.toString()
-}).then(function(resp) { if (resp && resp.ok) { try { localStorage.setItem(storageFlag, 'true'); sessionStorage.setItem(storageFlag, 'true'); } catch (eS) {} } }).catch(function() {});
+method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' }, body: bodyParams.toString()
+}).then(function(resp) { if (resp && resp.ok && (!resp.redirected || String(resp.url || '').indexOf('/login') === -1)) { try { localStorage.setItem(storageFlag, 'true'); sessionStorage.setItem(storageFlag, 'true'); } catch (eS) {} } }).catch(function() {});
 } catch (eCommit) {}
 }, 150);
 };
@@ -174,7 +190,7 @@ window.bindRcHelpPopups = function() {
 if (window._rcHelpTriggersBound) return;
 window._rcHelpTriggersBound = true;
 document.documentElement.classList.add('rc-help-portal-ready');
-var portal = null, activeTrig = null, pinned = false, hideTimer = null, SEL = '.rc-help-trigger, [data-hover-html]';
+var portal = null, activeTrig = null, pinned = false, hideTimer = null, SEL = '.rc-help-trigger';
 function ensurePortal() {
 if (portal && portal.parentNode) return portal;
 portal = document.getElementById('rcGlobalHelpPortal');
@@ -189,8 +205,6 @@ return portal;
 }
 function getHtml(t) {
 if (!t) return null;
-var ah = t.getAttribute('data-hover-html');
-if (ah) return ah;
 var s = t.querySelector('.rc-help-popup');
 return s ? s.innerHTML : null;
 }
@@ -198,7 +212,7 @@ function posPortal(trig) {
 var p = ensurePortal(), src = trig.querySelector ? trig.querySelector('.rc-help-popup') : null;
 var sz = trig.getAttribute('data-help-width') || (src ? src.getAttribute('data-help-width') : '') || '';
 var isTop = trig.classList.contains('rc-topbar-help-trigger') || Boolean(src && src.classList.contains('rc-topbar-help-popup'));
-var maxW = (sz === 'lg' || isTop) ? 460 : ((sz === 'md' || trig.hasAttribute('data-hover-html') || Boolean(src && src.classList.contains('rc-smoothing-help-popup'))) ? 400 : 340);
+var maxW = (sz === 'lg' || isTop) ? 460 : (sz === 'md' ? 400 : 340);
 p.style.width = Math.min(maxW, Math.max(220, window.innerWidth - 24)) + 'px';
 p.style.visibility = 'hidden'; p.style.display = 'block';
 var pr = p.getBoundingClientRect(), tr = trig.getBoundingClientRect();
@@ -238,8 +252,8 @@ window.bindRcHelpPopups();""")
 String getSharedCssBlock() {
     return getCachedStaticString("sharedCssBlock") {
         stripLibraryMarkers("""
-        :root, [data-theme="light"], [data-hubitat-theme="light"] { --bg-primary: var(--surface-card, #ffffff); --surface-overlay-fb: var(--surface-overlay, var(--surface-card, #ffffff)); --text-primary: var(--text-color, #212529); --text-secondary: var(--text-color-secondary, #6c757d); --border-color: var(--surface-border, #dee2e6); }
-        [data-theme="dark"], [data-hubitat-theme="dark"] { --bg-primary: var(--surface-card, #1e1e24); --surface-overlay-fb: var(--surface-overlay, var(--surface-card, #1e1e24)); --text-primary: var(--text-color, #dedede); --text-secondary: var(--text-color-secondary, #9ca3af); --border-color: var(--surface-border, #383842); }
+        :root, [data-theme="light"], [data-hubitat-theme="light"] { --bg-primary: var(--surface-card, #ffffff); --surface-overlay-fb: var(--surface-overlay, var(--surface-card, #ffffff)); --text-primary: var(--text-color, #212529); --text-secondary: var(--text-color-secondary, #6c757d); --border-color: var(--surface-border, #dee2e6); --th-sticky-bg: var(--surface-ground, #f8f9fa); --th-sticky-hover-bg: var(--surface-hover, #eef1f5); --th-sticky-sorted-bg: var(--highlight-bg, rgba(63, 81, 181, 0.1)); }
+        [data-theme="dark"], [data-hubitat-theme="dark"] { --bg-primary: var(--surface-card, #1e1e24); --surface-overlay-fb: var(--surface-overlay, var(--surface-card, #1e1e24)); --text-primary: var(--text-color, #dedede); --text-secondary: var(--text-color-secondary, #9ca3af); --border-color: var(--surface-border, #383842); --th-sticky-bg: var(--surface-ground, #18181d); --th-sticky-hover-bg: var(--surface-hover, #26262f); --th-sticky-sorted-bg: var(--highlight-bg, rgba(129, 140, 248, 0.16)); }
         .mdl-card { min-height: unset !important; height: auto !important; background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; width: 100% !important; max-width: 100% !important; overflow: visible !important; }
         .mdl-card__supporting-text, .mdl-grid:not(.rc-config-section-card) { padding: 0 !important; margin: 0 !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; overflow: visible !important; }
         .page-content, .content, .mdl-layout__content { padding-top: 0 !important; margin-top: 0 !important; }
@@ -258,15 +272,16 @@ String getSharedCssBlock() {
         .rc-pv-dropdown-compact { height: 2.2rem !important; min-height: 2.2rem !important; width: auto !important; min-width: 170px !important; max-width: 260px !important; flex-shrink: 0; }
         .rc-pv-dropdown-compact .p-dropdown-label { width: auto !important; flex: 1 1 auto !important; padding: 0.35rem 0.2rem 0.35rem 0.85rem !important; font-size: 0.875rem !important; line-height: 1.3 !important; color: var(--text-color, var(--text-primary)) !important; }
         .rc-pv-dropdown-compact .p-dropdown-trigger { width: 2rem !important; }
-        .rc-pv-ms-header { display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--border-color); cursor: pointer; user-select: none; font-weight: 600; font-size: 0.875rem; color: var(--text-primary); }
-        .rc-pv-ms-header:hover { background: var(--surface-ground, rgba(128, 128, 128, 0.08)); }
-        .rc-pv-ms-item { display: flex !important; align-items: center; gap: 0.6rem; padding: 0.5rem 0.9rem !important; font-size: 0.875rem; }
-        .rc-pv-ms-chk { width: 1.1rem; height: 1.1rem; border-radius: 0.25rem; border: 1.5px solid var(--border-color); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 0.68rem; color: transparent; background: var(--bg-primary); transition: background-color 0.12s ease, border-color 0.12s ease; }
-        .rc-pv-ms-chk.is-checked { background: var(--primary-color, #3f51b5); border-color: var(--primary-color, #3f51b5); color: var(--primary-color-text, #ffffff); }
-        .rc-pv-ms-lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .rc-pv-ms-only { border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-secondary); border-radius: 999px; font-size: 0.7rem; font-weight: 600; padding: 0.1rem 0.45rem; cursor: pointer; opacity: 0; transition: opacity 0.12s ease; flex-shrink: 0; line-height: 1.25; }
-        .rc-pv-ms-item:hover .rc-pv-ms-only { opacity: 1; }
-        .rc-pv-ms-only:hover { color: var(--primary-color, #3f51b5); border-color: color-mix(in srgb, var(--primary-color, #3f51b5) 50%, transparent); }
+        .rc-live-datatable .p-datatable-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+        .rc-live-datatable .p-datatable-thead > tr > th { padding: 0.62rem 0.85rem; text-align: left; font-weight: 600; color: var(--text-primary); background: var(--th-sticky-bg); border-bottom: 1px solid var(--surface-border, var(--border-color)); border-right: none; user-select: none; }
+        .rc-live-datatable .p-datatable-thead > tr > th.rc-th-right, .rc-live-datatable .p-datatable-tbody > tr > td.rc-td-right { text-align: right; }
+        .rc-live-datatable .p-datatable-thead > tr > th.rc-th-right .rc-th-inner { justify-content: flex-end; }
+        .rc-live-datatable .rc-sortable-th { cursor: pointer; transition: background-color 0.12s ease, color 0.12s ease; }
+        .rc-live-datatable .rc-sortable-th:hover { background: var(--th-sticky-hover-bg) !important; }
+        .rc-live-datatable .rc-sortable-th.is-sorted { background: var(--th-sticky-sorted-bg) !important; color: var(--highlight-text-color, var(--primary-color, var(--text-primary))) !important; }
+        .rc-live-datatable .rc-th-inner { display: inline-flex; align-items: center; gap: 0.4rem; }
+        .rc-live-datatable .p-datatable-tbody > tr > td { padding: 0.58rem 0.85rem; color: var(--text-primary); border-bottom: 1px solid var(--surface-border, var(--border-color)); border-right: none; vertical-align: middle; }
+        .rc-live-datatable .p-datatable-tbody > tr:hover { background: var(--surface-hover, rgba(128, 128, 128, 0.08)); }
         .p-inputswitch.p-inputswitch-fixed-width { flex-shrink: 0; }
         .p-inputswitch .p-inputswitch-input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; z-index: 2; margin: 0; padding: 0; cursor: pointer; }
         .p-inputswitch.p-disabled { opacity: 0.55; pointer-events: none; }
@@ -349,9 +364,10 @@ String getParentDashboardBundleJs() {
             installCommitted: false,
             dataRevision: 1,
             loadedDataPoints: [],
-            currentPreset: 'custom',
             currentFromDate: '',
             currentToDate: '',
+            liveSortCol: 'name',
+            liveSortAsc: true,
             init: function() {
                 var self = this;
                 var liveAccEl = document.getElementById('advancedAccordion');
@@ -401,19 +417,21 @@ String getParentDashboardBundleJs() {
 }
 
 String renderBottomAccordionsHtml(Map<String, String> metricOptions, List<String> availableDates, Map liveMetrics, List<String> fileList, Map preloadedViews = null, Boolean viewsLoaded = true) {
+    ensureParentTokens()
     String rawTok = (state.accessToken ?: "").toString()
     String tokenEnc = URLEncoder.encode(rawTok, "UTF-8")
-    String apiClearPath = "/apps/api/${app.id}/api/clear?access_token=${tokenEnc}"
-    String apiUploadPath = "/apps/api/${app.id}/api/uploadMetricFile?access_token=${tokenEnc}"
-    String apiImportEventsPath = "/apps/api/${app.id}/api/importHistoricalEvents?access_token=${tokenEnc}"
+    String editorKeyEnc = URLEncoder.encode((state.editorKey ?: "").toString(), "UTF-8")
+    String apiClearPath = "/apps/api/${app.id}/api/clear?access_token=${tokenEnc}&editor_key=${editorKeyEnc}"
+    String apiUploadPath = "/apps/api/${app.id}/api/uploadMetricFile?access_token=${tokenEnc}&editor_key=${editorKeyEnc}"
+    String apiImportEventsPath = "/apps/api/${app.id}/api/importHistoricalEvents?access_token=${tokenEnc}&editor_key=${editorKeyEnc}"
     String apiImportEventsStatusPath = "/apps/api/${app.id}/api/importHistoricalEventsStatus?access_token=${tokenEnc}"
     String apiFilePath = "/apps/api/${app.id}/api/file?access_token=${tokenEnc}"
     String apiFilesBatchPath = "/apps/api/${app.id}/api/filesBatch?access_token=${tokenEnc}"
     String apiLivePath = "/apps/api/${app.id}/api/live?access_token=${tokenEnc}"
     String apiListViewsPath = "/apps/api/${app.id}/api/views/list?access_token=${tokenEnc}"
-    String apiSaveViewPath = "/apps/api/${app.id}/api/views/save?access_token=${tokenEnc}"
-    String apiDeleteViewPath = "/apps/api/${app.id}/api/views/delete?access_token=${tokenEnc}"
-    String apiToggleEnabledPath = "/apps/api/${app.id}/api/toggleEnabled?access_token=${tokenEnc}"
+    String apiSaveViewPath = "/apps/api/${app.id}/api/views/save?access_token=${tokenEnc}&editor_key=${editorKeyEnc}"
+    String apiDeleteViewPath = "/apps/api/${app.id}/api/views/delete?access_token=${tokenEnc}&editor_key=${editorKeyEnc}"
+    String apiToggleEnabledPath = "/apps/api/${app.id}/api/toggleEnabled?access_token=${tokenEnc}&editor_key=${editorKeyEnc}"
 
     Boolean collectionDisabled = isAppDisabled()
     String appIdStr = app.id.toString()
@@ -452,7 +470,7 @@ String renderBottomAccordionsHtml(Map<String, String> metricOptions, List<String
         viewsLoaded               : initialViewsLoaded,
         pendingLines              : pendingLines,
         collectionDisabled        : collectionDisabled
-    ]).replace("</script>", "<\\/script>")
+    ]).replaceAll("(?i)</script", "<\\\\/script")
 
     StringBuilder sb = new StringBuilder(8192)
     sb.append(renderSubAppManagementAccordionHtml(savedViews ? savedViews.size() : 0, initialViewsLoaded))
@@ -667,7 +685,7 @@ if (!window._rcUseApiFileFallback && (hasGz || hasRaw)) {
 var url = hasGz ? ('/local/' + gzName) : ('/local/' + rawName);
 var fetchUrl = bustCache ? (url + '?t=' + Date.now()) : (url + '?rev=' + encodeURIComponent(self.dataRevision || 1));
 try {
-var resp = await fetch(fetchUrl);
+var resp = await fetch(fetchUrl, { credentials: 'same-origin' });
 var cType = (resp.headers && resp.headers.get) ? (resp.headers.get('content-type') || '').toLowerCase() : '';
 if (resp.ok && !resp.redirected && cType.indexOf('text/html') === -1) {
 var text = url.endsWith('.gz') ? await new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).text() : await resp.text();
@@ -693,12 +711,16 @@ if (apiText && !self.isHtmlResponseText(apiText)) return apiText;
 }
 return '';
 },
-fetchBatchDateMetrics: async function(datesArr, rawOutMap) {
+fetchBatchDateMetrics: async function(datesArr, rawOutMap, opts) {
 var self = this;
 if (!self.apiFilesBatchPath || !Array.isArray(datesArr) || datesArr.length === 0) return false;
 try {
+var granParam = (opts && opts.granularity > 1) ? ('&granularity=' + encodeURIComponent(opts.granularity)) : '';
+var sinceParam = (opts && opts.todaySinceEpoch > 0) ? ('&todaySinceEpoch=' + encodeURIComponent(opts.todaySinceEpoch)) : '';
+var granTag = (opts && opts.granTag) ? opts.granTag : '';
+var todayStr = (opts && opts.todayStr) ? opts.todayStr : '';
 var sep = self.apiFilesBatchPath.indexOf('?') !== -1 ? '&' : '?';
-var batchUrl = self.apiFilesBatchPath + sep + 'dates=' + encodeURIComponent(datesArr.join(',')) + '&rev=' + encodeURIComponent(self.dataRevision || 1);
+var batchUrl = self.apiFilesBatchPath + sep + 'dates=' + encodeURIComponent(datesArr.join(',')) + '&rev=' + encodeURIComponent(self.dataRevision || 1) + granParam + sinceParam;
 var resp = await fetch(batchUrl);
 if (!resp.ok || resp.redirected) return false;
 var rawTxt = await resp.text();
@@ -706,15 +728,38 @@ if (!rawTxt || self.isHtmlResponseText(rawTxt)) return false;
 var payload = JSON.parse(rawTxt);
 if (!payload || !payload.success || !payload.files || typeof payload.files !== 'object') return false;
 if (payload.rev) self.dataRevision = payload.rev;
-var appNs = 'met_' + String(self.parentId || self.appId || '0') + '_r', revPrefix = appNs + String(self.dataRevision || 1) + '_', pk = self.getAllowedParseKeys(), fCachePrefix = revPrefix + pk.sig + '_';
+var appNs = 'met_' + String(self.parentId || self.appId || '0') + '_r', revPrefix = appNs + String(self.dataRevision || 1) + '_', pk = self.getAllowedParseKeys(), fCachePrefix = revPrefix + granTag + pk.sig + '_', rawPrefix = revPrefix + granTag;
 window._rcDateRawCache = window._rcDateRawCache || {};
 window._rcDateFileCache = window._rcDateFileCache || {};
+window._rcTodaySnapCache = window._rcTodaySnapCache || {};
 for (var i = 0; i < datesArr.length; i++) {
 var d = datesArr[i];
 var fTxt = typeof payload.files[d] === 'string' ? payload.files[d] : '';
-window._rcDateRawCache[revPrefix + d] = fTxt;
+if (todayStr && d === todayStr) {
+var tRawKey = revPrefix + 'today_' + d, tPtsKey = revPrefix + pk.sig + '_today_' + d;
+if (payload.todayDelta === true && window._rcTodaySnapCache[tPtsKey]) {
+var deltaPts = fTxt ? self.parseMetricContent(fTxt) : [];
+var mergedPts = window._rcTodaySnapCache[tPtsKey].slice();
+for (var di = 0; di < deltaPts.length; di++) {
+var dp = deltaPts[di];
+if (dp && dp.epoch > (opts.todaySinceEpoch || 0)) mergedPts.push(dp);
+}
+var prevRaw = window._rcDateRawCache[tRawKey] || '';
+var nextRaw = fTxt ? (prevRaw ? (prevRaw.replace(/\\n+\$/, '') + '\\n' + fTxt) : fTxt) : prevRaw;
+window._rcDateRawCache[tRawKey] = nextRaw;
+window._rcTodaySnapCache[tPtsKey] = mergedPts;
+if (rawOutMap && nextRaw) rawOutMap[tRawKey] = nextRaw;
+} else {
+var fullTodayPts = fTxt ? self.parseMetricContent(fTxt) : [];
+window._rcDateRawCache[tRawKey] = fTxt;
+window._rcTodaySnapCache[tPtsKey] = fullTodayPts;
+if (rawOutMap && fTxt) rawOutMap[tRawKey] = fTxt;
+}
+} else {
+window._rcDateRawCache[rawPrefix + d] = fTxt;
 window._rcDateFileCache[fCachePrefix + d] = fTxt ? self.parseMetricContent(fTxt) : [];
-if (rawOutMap) rawOutMap[revPrefix + d] = fTxt;
+if (rawOutMap) rawOutMap[rawPrefix + d] = fTxt;
+}
 }
 return true;
 } catch (eBatch) {
@@ -827,7 +872,7 @@ return;
 } catch (eApiLive) {}
 }
 try {
-var resp = await fetch('/hub/advanced/freeOSMemoryLast?t=' + Date.now());
+var resp = await fetch('/hub/advanced/freeOSMemoryLast?t=' + Date.now(), { credentials: 'same-origin' });
 var cType = (resp.headers && resp.headers.get) ? (resp.headers.get('content-type') || '').toLowerCase() : '';
 if (resp.ok && !resp.redirected && cType.indexOf('text/html') === -1) {
 var text = await resp.text();
@@ -855,34 +900,45 @@ if (self.collectionDisabled) return;
 var liveAcc = document.getElementById('advancedAccordion');
 if (liveAcc && liveAcc.open) setTimeout(function() { self.fetchLivePoint(); }, 50);
 if (window._rcPollingTimer) clearInterval(window._rcPollingTimer);
-window._rcPollingTimer = setInterval(function() { if (!document.hidden) self.fetchLivePoint(); }, 60000);
+window._rcPollingTimer = setInterval(function() {
+if (!self.isStandaloneEndpoint && !document.getElementById('dataCollectionProxyCard') && !document.getElementById('rcChildPageRoot')) {
+clearInterval(window._rcPollingTimer); window._rcPollingTimer = null; return;
+}
+if (!document.hidden) self.fetchLivePoint();
+}, 60000);
 },
 setupVisibilityListener: function() {
 var self = this;
 if (window._rcVisibilityHandler) document.removeEventListener('visibilitychange', window._rcVisibilityHandler);
-window._rcVisibilityHandler = function() { if (!document.hidden) self.fetchLivePoint(); };
+window._rcVisibilityHandler = function() {
+if (!self.isStandaloneEndpoint && !document.getElementById('dataCollectionProxyCard') && !document.getElementById('rcChildPageRoot')) {
+document.removeEventListener('visibilitychange', window._rcVisibilityHandler); window._rcVisibilityHandler = null; return;
+}
+if (!document.hidden) self.fetchLivePoint();
+};
 document.addEventListener('visibilitychange', window._rcVisibilityHandler);
 },
 normalizePoint: function(raw) {
 if (!raw) return null;
-var epoch = raw.epoch !== undefined ? Number(raw.epoch) : (raw.e !== undefined ? Number(raw.e) : 0);
+var epoch = raw.e !== undefined ? Number(raw.e) : 0;
 if (!epoch) return null;
 var pt = Object.create(this.getPointProto());
 pt.epoch = epoch;
 var allow = this._activeAllowMap || null;
-if (!allow || allow.uptime) pt.uptime = raw.uptime !== undefined ? Number(raw.uptime) : (raw.u !== undefined ? Number(raw.u) : 0);
-if (!allow || allow.freeOs) pt.freeOs = raw.freeOs !== undefined ? Number(raw.freeOs) : (raw.fo !== undefined ? Number(raw.fo) : 0.0);
-if (!allow || allow.cpuAvg) pt.cpuAvg = raw.cpuAvg !== undefined ? Number(raw.cpuAvg) : (raw.ca !== undefined ? Number(raw.ca) : 0.0);
-if (!allow || allow.totalJava) pt.totalJava = raw.totalJava !== undefined ? Number(raw.totalJava) : (raw.tj !== undefined ? Number(raw.tj) : 0.0);
-if (!allow || allow.freeJava) pt.freeJava = raw.freeJava !== undefined ? Number(raw.freeJava) : (raw.fj !== undefined ? Number(raw.fj) : 0.0);
-if (!allow || allow.directJava) pt.directJava = raw.directJava !== undefined ? Number(raw.directJava) : (raw.dj !== undefined ? Number(raw.dj) : 0.0);
-if (!allow || allow.dbSize) pt.dbSize = raw.dbSize !== undefined ? Number(raw.dbSize) : (raw.db !== undefined ? Number(raw.db) : 0.0);
-if (!allow || allow.storageSize) pt.storageSize = raw.storageSize !== undefined ? Number(raw.storageSize) : (raw.ls !== undefined ? Number(raw.ls) : 0.0);
-if (!allow || allow.gatewayPing) pt.gatewayPing = raw.gatewayPing !== undefined ? Number(raw.gatewayPing) : (raw.gp !== undefined ? Number(raw.gp) : 0.0);
-if (!allow || allow.packetLoss) pt.packetLoss = raw.packetLoss !== undefined ? Number(raw.packetLoss) : (raw.pl !== undefined ? Number(raw.pl) : 0.0);
-if (!allow || allow.pingJitter) pt.pingJitter = raw.pingJitter !== undefined ? Number(raw.pingJitter) : (raw.pj !== undefined ? Number(raw.pj) : 0.0);
-if (!allow || allow.temp) pt.temp = raw.temp !== undefined ? Number(raw.temp) : (raw.tp !== undefined ? Number(raw.tp) : 0.0);
-if (!allow || allow.annotation) pt.annotation = raw.annotation || raw.a || '';
+if (!allow || allow.uptime) pt.uptime = raw.u !== undefined ? Number(raw.u) : 0;
+if (!allow || allow.freeOs) pt.freeOs = raw.fo !== undefined ? Number(raw.fo) : 0.0;
+if (!allow || allow.cpuAvg) pt.cpuAvg = raw.ca !== undefined ? Number(raw.ca) : 0.0;
+if (!allow || allow.totalJava) pt.totalJava = raw.tj !== undefined ? Number(raw.tj) : 0.0;
+if (!allow || allow.freeJava) pt.freeJava = raw.fj !== undefined ? Number(raw.fj) : 0.0;
+if (!allow || allow.directJava) pt.directJava = raw.dj !== undefined ? Number(raw.dj) : 0.0;
+if (!allow || allow.dbSize) pt.dbSize = raw.db !== undefined ? Number(raw.db) : 0.0;
+if (!allow || allow.storageSize) pt.storageSize = raw.ls !== undefined ? Number(raw.ls) : 0.0;
+if (!allow || allow.gatewayPing) pt.gatewayPing = raw.gp !== undefined ? Number(raw.gp) : 0.0;
+if (!allow || allow.packetLoss) pt.packetLoss = raw.pl !== undefined ? Number(raw.pl) : 0.0;
+if (!allow || allow.pingJitter) pt.pingJitter = raw.pj !== undefined ? Number(raw.pj) : 0.0;
+if (!allow || allow.temp) pt.temp = raw.tp !== undefined ? Number(raw.tp) : 0.0;
+if (!allow || allow.annotation) pt.annotation = raw.a || '';
+if (raw._g) pt._g = Number(raw._g);
 return pt;
 },
 parseColumnarMetricObj: function(obj) {
@@ -934,26 +990,16 @@ if (trimmed.startsWith('{"v":2')) {
 try { var colObj = JSON.parse(trimmed); if (colObj && colObj.v === 2 && Array.isArray(colObj.e)) return self.parseColumnarMetricObj(colObj); } catch (eCol) {}
 }
 var jsonList = [];
-if (trimmed.startsWith('[')) {
-try {
-var parsedArr = JSON.parse(trimmed);
-if (Array.isArray(parsedArr)) {
-for (var i = 0; i < parsedArr.length; i++) { var normArr = self.normalizePoint(parsedArr[i]); if (normArr) jsonList.push(normArr); }
-return jsonList;
-}
-} catch (eArr) {}
-}
 var lines = trimmed.split(/\\r?\\n/);
 for (var j = 0; j < lines.length; j++) {
 var l = lines[j].trim();
-if (l.endsWith(',')) l = l.slice(0, -1).trim();
 if (l.length > 0 && l.startsWith('{') && l.endsWith('}')) {
 try {
 var obj = JSON.parse(l);
 if (obj && obj.v === 2 && Array.isArray(obj.e)) {
 var expanded = self.parseColumnarMetricObj(obj);
 for (var k = 0; k < expanded.length; k++) jsonList.push(expanded[k]);
-} else {
+} else if (obj && obj.e !== undefined) {
 var norm = self.normalizePoint(obj);
 if (norm) jsonList.push(norm);
 }
@@ -974,18 +1020,29 @@ self._isLoadingFiles = true;
 var fromVal = self.currentFromDate || self.availableDates[0], toVal = self.currentToDate || self.availableDates[self.availableDates.length - 1];
 var selectedDates = self.availableDates.filter(function(d) { return d >= fromVal && d <= toVal; });
 var todayStr = self.formatLocalDateStr(new Date());
-var appNs = 'met_' + String(self.parentId || self.appId || '0') + '_r', revPrefix = appNs + String(self.dataRevision || 1) + '_', pk = self.getAllowedParseKeys(), fCachePrefix = revPrefix + pk.sig + '_';
+var reqGranMin = (self.isStandaloneEndpoint && (parseInt(self.currentGranularity, 10) || 1) > 1) ? (parseInt(self.currentGranularity, 10) || 1) : 1;
+var granTag = reqGranMin > 1 ? ('g' + reqGranMin + '_') : '';
+var appNs = 'met_' + String(self.parentId || self.appId || '0') + '_r', revPrefix = appNs + String(self.dataRevision || 1) + '_', rawPrefix = revPrefix + granTag, pk = self.getAllowedParseKeys(), fCachePrefix = rawPrefix + pk.sig + '_';
+var todayRawKey = revPrefix + 'today_' + todayStr, todayPtsKey = revPrefix + pk.sig + '_today_' + todayStr;
 window._rcDateRawCache = window._rcDateRawCache || {};
 window._rcDateFileCache = window._rcDateFileCache || {};
+window._rcTodaySnapCache = window._rcTodaySnapCache || {};
 var idbCandidates = [];
 for (var ic = 0; ic < selectedDates.length; ic++) {
 var cd = selectedDates[ic];
 if (cd < todayStr && window._rcDateFileCache[fCachePrefix + cd] === undefined) {
-if (window._rcDateRawCache[revPrefix + cd] !== undefined) {
-var ramTxt = window._rcDateRawCache[revPrefix + cd];
+if (window._rcDateRawCache[rawPrefix + cd] !== undefined) {
+var ramTxt = window._rcDateRawCache[rawPrefix + cd];
 window._rcDateFileCache[fCachePrefix + cd] = ramTxt ? self.parseMetricContent(ramTxt) : [];
 } else {
-idbCandidates.push(revPrefix + cd);
+idbCandidates.push(rawPrefix + cd);
+}
+} else if (cd === todayStr && window._rcTodaySnapCache[todayPtsKey] === undefined) {
+if (window._rcDateRawCache[todayRawKey] !== undefined) {
+var tRam = window._rcDateRawCache[todayRawKey];
+window._rcTodaySnapCache[todayPtsKey] = tRam ? self.parseMetricContent(tRam) : [];
+} else {
+idbCandidates.push(todayRawKey);
 }
 }
 }
@@ -994,39 +1051,58 @@ var idbHits = await self._idbGetMany(idbCandidates);
 for (var ih = 0; ih < idbCandidates.length; ih++) {
 var hk = idbCandidates[ih];
 if (idbHits[hk] !== undefined) {
-var hd = hk.slice(revPrefix.length), ht = idbHits[hk];
+var ht = idbHits[hk];
 window._rcDateRawCache[hk] = ht;
+if (hk === todayRawKey) {
+window._rcTodaySnapCache[todayPtsKey] = ht ? self.parseMetricContent(ht) : [];
+} else {
+var hd = hk.slice(rawPrefix.length);
 window._rcDateFileCache[fCachePrefix + hd] = ht ? self.parseMetricContent(ht) : [];
 }
 }
 }
+}
+var cachedTodayPts = window._rcTodaySnapCache[todayPtsKey];
+var cachedTodaySince = (Array.isArray(cachedTodayPts) && cachedTodayPts.length > 0) ? Number(cachedTodayPts[cachedTodayPts.length - 1].epoch || 0) : 0;
 var newIdbEntries = {};
 async function fetchSingleDate(d) {
 var isToday = (d === todayStr), fKey = fCachePrefix + d;
 if (!isToday && window._rcDateFileCache[fKey] !== undefined) return window._rcDateFileCache[fKey];
+if (isToday && self.apiFilesBatchPath) {
+var okToday = await self.fetchBatchDateMetrics([todayStr], newIdbEntries, { todayStr: todayStr, todaySinceEpoch: cachedTodaySince });
+if (okToday && window._rcTodaySnapCache[todayPtsKey]) return window._rcTodaySnapCache[todayPtsKey];
+}
 var text = await self.fetchDateMetricText(d, isToday);
 if (text) {
 var parsed = self.parseMetricContent(text);
 if (!isToday) {
-var nextFp = appNs + String(self.dataRevision || 1) + '_' + pk.sig + '_' + d, nextRk = appNs + String(self.dataRevision || 1) + '_' + d;
+var nextRawP = appNs + String(self.dataRevision || 1) + '_' + granTag;
+var nextFp = nextRawP + pk.sig + '_' + d, nextRk = nextRawP + d;
 window._rcDateRawCache[nextRk] = text;
 window._rcDateFileCache[nextFp] = parsed;
 if (d < todayStr) newIdbEntries[nextRk] = text;
+} else {
+window._rcDateRawCache[todayRawKey] = text;
+window._rcTodaySnapCache[todayPtsKey] = parsed;
+newIdbEntries[todayRawKey] = text;
 }
 return parsed;
 }
 if (!isToday) {
-window._rcDateRawCache[revPrefix + d] = '';
+window._rcDateRawCache[rawPrefix + d] = '';
 window._rcDateFileCache[fKey] = [];
-if (d < todayStr) newIdbEntries[revPrefix + d] = '';
+if (d < todayStr) newIdbEntries[rawPrefix + d] = '';
 }
 return [];
 }
 var uncachedPast = selectedDates.filter(function(d) { return d !== todayStr && window._rcDateFileCache[fCachePrefix + d] === undefined; });
-if (self.apiFilesBatchPath && uncachedPast.length >= 2) {
+var hasTodaySel = selectedDates.indexOf(todayStr) !== -1;
+var batchQueue = uncachedPast.slice();
+if (hasTodaySel && self.apiFilesBatchPath) batchQueue.push(todayStr);
+if (self.apiFilesBatchPath && (uncachedPast.length >= 2 || (hasTodaySel && (cachedTodaySince > 0 || uncachedPast.length >= 1)))) {
 var chunks = [];
-for (var cStart = 0; cStart < uncachedPast.length; cStart += 45) {
-chunks.push(uncachedPast.slice(cStart, cStart + 45));
+for (var cStart = 0; cStart < batchQueue.length; cStart += 45) {
+chunks.push(batchQueue.slice(cStart, cStart + 45));
 }
 var chunkIdx = 0;
 var chunkConcurrency = Math.min(3, chunks.length);
@@ -1035,17 +1111,17 @@ for (var cw = 0; cw < chunkConcurrency; cw++) {
 chunkWorkers.push((async function() {
 while (chunkIdx < chunks.length) {
 var myChunk = chunks[chunkIdx++];
-await self.fetchBatchDateMetrics(myChunk, newIdbEntries);
+var hasT = myChunk.indexOf(todayStr) !== -1;
+await self.fetchBatchDateMetrics(myChunk, newIdbEntries, { granularity: reqGranMin, granTag: granTag, todayStr: todayStr, todaySinceEpoch: hasT ? cachedTodaySince : 0 });
 }
 })());
 }
-if (selectedDates.indexOf(todayStr) !== -1) {
-chunkWorkers.push(fetchSingleDate(todayStr));
-}
 await Promise.all(chunkWorkers);
 }
-fCachePrefix = appNs + String(self.dataRevision || 1) + '_' + pk.sig + '_';
 revPrefix = appNs + String(self.dataRevision || 1) + '_';
+rawPrefix = revPrefix + granTag;
+fCachePrefix = rawPrefix + pk.sig + '_';
+todayPtsKey = revPrefix + pk.sig + '_today_' + todayStr;
 var batchResults = new Array(selectedDates.length), nextDateIdx = 0, maxConcurrent = Math.min(8, selectedDates.length);
 var workers = [];
 for (var w = 0; w < maxConcurrent; w++) {
@@ -1053,7 +1129,9 @@ workers.push((async function() {
 while (nextDateIdx < selectedDates.length) {
 var idx = nextDateIdx++;
 var dt = selectedDates[idx];
-if (dt !== todayStr && window._rcDateFileCache[fCachePrefix + dt] !== undefined) {
+if (dt === todayStr && window._rcTodaySnapCache[todayPtsKey] !== undefined && (batchQueue.indexOf(todayStr) !== -1 && (uncachedPast.length >= 1 || cachedTodaySince > 0))) {
+batchResults[idx] = window._rcTodaySnapCache[todayPtsKey];
+} else if (dt !== todayStr && window._rcDateFileCache[fCachePrefix + dt] !== undefined) {
 batchResults[idx] = window._rcDateFileCache[fCachePrefix + dt];
 } else {
 batchResults[idx] = await fetchSingleDate(dt);

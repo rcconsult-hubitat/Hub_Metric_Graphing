@@ -2,6 +2,12 @@
 
 All notable user-facing changes to **Hub Metric Graphing** (`rcHubMetricGraph`) are documented in this file.
 
+## [1.3.0] - 2026-12-10
+
+- **Faster Multi-Month Graph Loading & Instant Repeat Opens**: Multi-week and multi-month hub health charts now load and redraw dramatically faster with progressive chart rendering, local browser day caching, and live incremental updates without re-downloading full daily history.
+- **Sortable Hubitat UI2 Live Values Table & Smoother Navigation**: Upgraded **Live Values** to a sortable Hubitat UI2 table (sorted alphabetically by default), sorted Graph card event-annotation summaries alphabetically, refined nested Graph Settings sub-accordions, and improved one-click and keyboard navigation between the main dashboard, settings, and child Graphs.
+- **Reverse-Proxy, Hub Login Security & SPA Reliability**: Improved standalone **Fullscreen** and **SVG** dashboard embeds behind reverse proxies, hardened Hub Login Security loopback detection and `403` endpoint privilege separation, eliminated browser listener accumulation across Hubitat SPA transitions, retired legacy pre-v1.2 shims and legacy JSON array parsers, and protected CSV exports against spreadsheet formula injection.
+
 ## [1.2.2] - 2026-12-07
 
 - **Cleaner Help Popovers & Dialogs**: Upgraded inline **(?)** tooltips, the **Overview & Quick Guide** popover, and confirmation modals to native Hubitat UI2 overlay and dialog styling with keyboard dismissal and improved light/dark contrast.

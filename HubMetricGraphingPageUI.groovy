@@ -114,18 +114,12 @@ String renderTopCollectionProxyCard(Map<String, String> metricOptions = [:], Lis
     String collBtnTitle = paused ? "Data collection disabled - click to enable" : "Data collection enabled - click to disable"
     String collTitle = paused ? "Collection paused" : "Metrics tracked"
 
-    return """<div class="reliability-center w-full"><div class="grid mb-1"><div class="col-12 md:col-4"><section id="dataCollectionProxyCard" class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><button type="button" id="appEnableToggleBtn" class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem rc-app-enable-btn ${collBtnStateCls}" data-enabled="${!paused}" title="${collBtnTitle}" aria-label="${collBtnTitle}"><i class="fa-regular fa-gauge-high text-xl"></i></button><div class="flex-1 min-w-0"><div class="text-2xl font-semibold">${metricCount}</div><div id="kpiCollectionStatusTitle" class="font-medium">${collTitle}</div><div class="text-sm text-600 mt-1">Polling every ${pollStr}</div></div><button type="button" id="openConfigPageBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-sliders-up"></span><span class="p-button-label">Configure</span></button></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning" aria-hidden="true"><i class="fa-regular fa-chart-line text-xl"></i></span><div><div id="kpiSubAppCount" class="text-2xl font-semibold">${subAppCountStr}</div><div class="font-medium">Graphs</div><div class="text-sm text-600 mt-1">Configured graphs &amp; dashboard URLs</div></div></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info" aria-hidden="true"><i class="fa-regular fa-calendar-days text-xl"></i></span><div><div class="text-2xl font-semibold">${daysCount}</div><div class="font-medium">Days recorded</div><div class="text-sm text-600 mt-1">${filesCount} metric log file${filesCount == 1 ? '' : 's'} stored on hub</div></div></section></div></div><div class="flex flex-wrap align-items-center gap-2 text-sm text-600 mb-3" role="status"><span>${metricCount} metrics enabled (read-only)</span><span aria-hidden="true">&middot;</span><span>Last read <span id="headerLastReadVal">${lastReadStr}</span></span><span aria-hidden="true">&middot;</span><span>Poll interval ${pollStr}</span><span aria-hidden="true">&middot;</span><span>Retention ${retStr} days; daily auto-compression enabled</span><span aria-hidden="true">&middot;</span><span>Average weekly storage consumption <span id="headerWeeklyStorageVal">${weeklyStorageStr}</span></span></div></div>"""
+    return """<div class="reliability-center w-full"><div class="grid mb-1"><div class="col-12 md:col-4"><section id="dataCollectionProxyCard" class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><button type="button" id="appEnableToggleBtn" class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem rc-app-enable-btn ${collBtnStateCls}" data-enabled="${!paused}" title="${collBtnTitle}" aria-label="${collBtnTitle}"><i class="fa-regular fa-gauge-high text-xl"></i></button><div class="flex-1 min-w-0"><div class="text-2xl font-semibold">${metricCount}</div><div id="kpiCollectionStatusTitle" class="font-medium">${collTitle}</div><div class="text-sm text-600 mt-1">Polling every ${pollStr}</div></div><button type="button" id="openConfigPageBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-sliders-up"></span><span class="p-button-label">Configure</span></button></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning" aria-hidden="true"><i class="fa-regular fa-chart-line text-xl"></i></span><div><div id="kpiSubAppCount" class="text-2xl font-semibold">${subAppCountStr}</div><div class="font-medium">Graphs</div><div class="text-sm text-600 mt-1">Configured graphs &amp; dashboard URLs</div></div></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info" aria-hidden="true"><i class="fa-regular fa-calendar-days text-xl"></i></span><div><div class="text-2xl font-semibold">${daysCount}</div><div class="font-medium">Days recorded</div><div class="text-sm text-600 mt-1">${filesCount} metric log file${filesCount == 1 ? '' : 's'} stored on hub</div></div></section></div></div><div class="flex flex-wrap align-items-center gap-2 text-sm text-600 mb-3" role="status"><span>${metricCount} metrics enabled</span><span aria-hidden="true">&middot;</span><span>Last read <span id="headerLastReadVal">${lastReadStr}</span></span><span aria-hidden="true">&middot;</span><span>Poll interval ${pollStr}</span><span aria-hidden="true">&middot;</span><span>Retention ${retStr} days; daily auto-compression enabled</span><span aria-hidden="true">&middot;</span><span>Average weekly storage consumption <span id="headerWeeklyStorageVal">${weeklyStorageStr}</span></span></div></div>"""
 }
 
 Map configPage(Map params = null) {
     debugLog("configPage opened.")
-    if (!state.accessToken) {
-        try {
-            createAccessToken()
-        } catch (Exception e) {
-            warnLog("OAuth is not enabled for Hub Metric Graphing; enable OAuth in Apps Code (${e.message})")
-        }
-    }
+    ensureParentTokens()
     dynamicPage(name: "configPage", title: "", nextPage: "mainPage", nextText: "Done") {
         section {
             paragraph """<div class="rc-header-card native-config-hidden" style="display:none!important;">${renderConfigPageUi2Styles()}</div>"""
@@ -497,7 +491,7 @@ setTimeout(applyUi2Styling, 50); setTimeout(applyUi2Styling, 200);
 if (window.MutationObserver) {
 var rafPending = false;
 var observer = new MutationObserver(function() {
-if (!document.getElementById('rcModernMetricSelector') && !document.querySelector('.rc-header-card')) { observer.disconnect(); return; }
+if (!document.getElementById('rcModernMetricSelector') && !document.querySelector('.rc-header-card')) { observer.disconnect(); var oldM = document.getElementById('rcCfgRegenModal'); if (oldM) { if (oldM._cls) oldM._cls(); try { oldM.remove(); } catch (eRmM) {} } return; }
 if (isMutating || rafPending) return;
 rafPending = true;
 requestAnimationFrame(function() { rafPending = false; applyUi2Styling(); });
@@ -522,7 +516,7 @@ String renderConfigPageUi2Styles() {
         hubTempScale : getHubTempScale(),
         hubTimeFormat: getHubTimeFormat(),
         metricCatalog: metricPickerItems
-    ]).replace("</script>", "<\\/script>")
+    ]).replaceAll("(?i)</script", "<\\\\/script")
     String mountFn = "_rcMountMetricConfig_${STATIC_BUNDLE_VERSION}"
     String rawTok = (state.accessToken ?: "").toString()
     if (rawTok) {
@@ -545,12 +539,24 @@ String getParentManagementJs() {
         stripLibraryMarkers("""
 setupHubitatThemeObserver: function() {
 var self = this, refreshTheme = function() { self.applyThemeAttribute('auto'); };
+if (window._rcMetricThemeCleanup) window._rcMetricThemeCleanup();
+var obs = null, mql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 if (typeof MutationObserver !== 'undefined') {
-var obs = new MutationObserver(refreshTheme);
+obs = new MutationObserver(function() {
+if (!document.getElementById('dataCollectionProxyCard') && !document.getElementById('rcChildPageRoot')) {
+if (window._rcMetricThemeCleanup) window._rcMetricThemeCleanup();
+return;
+}
+refreshTheme();
+});
 if (document.documentElement) obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-bs-theme', 'data-hubitat-theme'] });
 if (document.body) obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-bs-theme', 'data-hubitat-theme'] });
 }
-if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refreshTheme);
+if (mql) mql.addEventListener('change', refreshTheme);
+window._rcMetricThemeCleanup = function() {
+if (obs) { try { obs.disconnect(); } catch (eO) {} obs = null; }
+if (mql) { try { mql.removeEventListener('change', refreshTheme); } catch (eM) {} }
+};
 },
 setupSyntheticProxy: function() {
 var self = this;
@@ -593,9 +599,15 @@ form.appendChild(hidden); form.submit();
 }
 }
 var cfgBtn = document.getElementById('openConfigPageBtn');
-if (cfgBtn) cfgBtn.addEventListener('click', openConfigPage);
+if (cfgBtn) {
+cfgBtn.addEventListener('click', openConfigPage);
+cfgBtn.addEventListener('keydown', function(e) { if (e.key === 'Enter' || e.key === ' ') openConfigPage(e); });
+}
 var topGearBtn = document.getElementById('topGearConfigBtn');
-if (topGearBtn) topGearBtn.addEventListener('click', openConfigPage);
+if (topGearBtn) {
+topGearBtn.addEventListener('click', openConfigPage);
+topGearBtn.addEventListener('keydown', function(e) { if (e.key === 'Enter' || e.key === ' ') openConfigPage(e); });
+}
 var togBtn = document.getElementById('appEnableToggleBtn');
 if (togBtn && self.apiToggleEnabledPath) {
 togBtn.addEventListener('click', async function(e) {
@@ -719,17 +731,33 @@ var defAnnLbl = (catEntry && typeof catEntry === 'object') ? (catEntry.label || 
 enabledAnns.push(customAnnLbl || defAnnLbl);
 }
 });
+enabledAnns.sort(function(a, b) { return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' }); });
 annStr = enabledAnns.length > 0 ? enabledAnns.join(', ') : 'None';
 }
-var configUrl = '/installedapp/configure/' + encodeURIComponent(childId);
-html += '<div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3 cursor-pointer subapp-card-row" data-href="' + configUrl + '"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-chart-line text-xl"></i></div><div class="flex-1 min-w-0"><a href="' + configUrl + '" class="font-semibold text-900 text-base no-underline hover:underline">' + escapeHtml(label) + '</a><div class="flex flex-wrap gap-1 mt-2">' +
+var configUrl = '/installedapp/configure/' + encodeURIComponent(childId) + '/childMainPage';
+html += '<div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3 cursor-pointer subapp-card-row" data-href="' + configUrl + '"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-chart-line text-xl"></i></div><div class="flex-1 min-w-0"><a href="' + configUrl + '" class="font-semibold text-900 text-base no-underline hover:underline subapp-card-link">' + escapeHtml(label) + '</a><div class="flex flex-wrap gap-1 mt-2">' +
 '<span class="' + tagCls + '">' + escapeHtml(dateRangeStr) + '</span><span class="' + tagCls + '">' + escapeHtml(granStr) + '</span><span class="' + tagCls + '">' + escapeHtml(layoutStr) + '</span><span class="' + tagCls + '">' + escapeHtml(heightStr) + '</span><span class="' + tagCls + '">' + escapeHtml(yScaleStr) + '</span><span class="' + tagCls + '">' + escapeHtml(themeStr) + '</span><span class="' + tagCls + '">' + escapeHtml(titlesStr) + '</span><span class="' + tagCls + '">' + escapeHtml(statsStr) + '</span><span class="' + tagCls + '">' + escapeHtml(syncScrubStr) + '</span><span class="' + tagCls + '">' + escapeHtml(zoomStr) + '</span></div>' +
 '<div class="text-sm text-600 line-height-3 mt-1"><strong class="text-900 font-semibold">Visible Graphs:</strong> ' + escapeHtml(metricNames) + '</div><div class="text-sm text-600 line-height-3 mt-1"><strong class="text-900 font-semibold">Event Annotations:</strong> ' + escapeHtml(annStr) + '</div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button type="button" class="p-button p-component reliability-action-button p-button-rounded p-button-danger px-3 white-space-nowrap flex-shrink-0 btn-delete-subapp" data-id="' + escapeHtml(childId) + '" data-label="' + escapeHtml(label) + '"><span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Delete</span></button></div></div>';
 });
 container.innerHTML = html;
+container.querySelectorAll('.subapp-card-link').forEach(function(lnk) {
+lnk.addEventListener('click', function(ev) {
+if (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || (ev.button != null && ev.button !== 0))) return;
+if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+var href = lnk.getAttribute('href');
+if (href) window.location.href = href;
+});
+lnk.addEventListener('keydown', function(ev) {
+if (ev && ev.key === 'Enter') {
+ev.preventDefault(); ev.stopPropagation();
+var href = lnk.getAttribute('href');
+if (href) window.location.href = href;
+}
+});
+});
 container.querySelectorAll('.subapp-card-row').forEach(function(card) {
 card.addEventListener('click', function(e) {
-if (e.target && e.target.closest && e.target.closest('a, button')) return;
+if (e.target && e.target.closest && e.target.closest('button')) return;
 if (window.getSelection && String(window.getSelection()).length > 0) return;
 var href = card.getAttribute('data-href');
 if (href) window.location.href = href;
@@ -795,8 +823,21 @@ setupSubAppManagement: function() {
 var self = this;
 self.renderSubAppList();
 setTimeout(function() { self.lazyRefreshSubAppList(); }, self.viewsLoaded === false ? 0 : 100);
-window.addEventListener('pageshow', function() { setTimeout(function() { self.lazyRefreshSubAppList(); }, 50); });
-document.addEventListener('visibilitychange', function() { if (!document.hidden) self.lazyRefreshSubAppList(); });
+if (window._rcMetricSubAppMgmtCleanup) window._rcMetricSubAppMgmtCleanup();
+var onPageShow = function() {
+if (!document.getElementById('subAppMgmtAccordion')) { if (window._rcMetricSubAppMgmtCleanup) window._rcMetricSubAppMgmtCleanup(); return; }
+setTimeout(function() { self.lazyRefreshSubAppList(); }, 50);
+};
+var onVisChange = function() {
+if (!document.getElementById('subAppMgmtAccordion')) { if (window._rcMetricSubAppMgmtCleanup) window._rcMetricSubAppMgmtCleanup(); return; }
+if (!document.hidden) self.lazyRefreshSubAppList();
+};
+window.addEventListener('pageshow', onPageShow);
+document.addEventListener('visibilitychange', onVisChange);
+window._rcMetricSubAppMgmtCleanup = function() {
+window.removeEventListener('pageshow', onPageShow);
+document.removeEventListener('visibilitychange', onVisChange);
+};
 var nameInput = document.getElementById('newSubAppNameInput'), saveBtn = document.getElementById('saveNewSubAppBtn'), saveOpenBtn = document.getElementById('saveAndOpenNewSubAppBtn');
 async function createSubApp(openAfterSave, triggerBtn) {
 if (!triggerBtn) return;
@@ -811,7 +852,7 @@ var resp = await fetch(self.apiSaveViewPath, { method: 'POST', headers: { 'Conte
 var data = await resp.json();
 if (resp.ok && data && data.success) {
 if (data.id && window.autoCommitHubitatAppInstall) window.autoCommitHubitatAppInstall(data.id);
-if (openAfterSave && data.id) { window.location.href = '/installedapp/configure/' + encodeURIComponent(data.id); return; }
+if (openAfterSave && data.id) { window.location.href = '/installedapp/configure/' + encodeURIComponent(data.id) + '/childMainPage'; return; }
 self.savedViews = data.savedViews || {};
 self.renderSubAppList();
 if (nameInput) nameInput.value = '';
@@ -850,21 +891,44 @@ var liveAccEl = document.getElementById('advancedAccordion');
 if (liveAccEl && !liveAccEl.open) return;
 var contentEl = document.getElementById('advancedContent');
 if (!contentEl) return;
-var html = '<table class="w-full table-spacing-normal">';
 var labels = { cpuAvg: '5 min. CPU Average (%)', dbSize: 'Database Size', directJava: 'Direct Java', freeJava: 'Free Java', freeOs: 'Free OS', gatewayPing: 'Gateway Ping', uptime: 'Hub Uptime', storageSize: 'Local Storage', packetLoss: 'Packet Loss', pingJitter: 'Ping Jitter', temp: 'Temperature', totalJava: 'Total Java' };
-var sortedKeys = Object.keys(labels).filter(function(k) { return metrics && metrics[k] !== undefined; }).sort(function(a, b) {
-return labels[a].localeCompare(labels[b], undefined, { numeric: true, sensitivity: 'base' });
-});
-sortedKeys.forEach(function(k) {
-var val = metrics[k], displayVal = self.formatNumber(val);
+var rows = Object.keys(labels).filter(function(k) { return metrics && metrics[k] !== undefined; }).map(function(k) {
+var val = metrics[k], numVal = Number(val), displayVal = self.formatNumber(val);
 if (k === 'freeOs' || k === 'totalJava' || k === 'freeJava' || k === 'directJava' || k === 'dbSize' || k === 'storageSize') displayVal = self.formatNumber(val) + ' MB';
 else if (k === 'gatewayPing' || k === 'pingJitter') displayVal = self.formatNumber(val) + ' ms';
 else if (k === 'packetLoss') displayVal = self.formatNumber(val) + ' %';
 else if (k === 'uptime') displayVal = self.formatNumber(val) + ' s (' + self.formatNumber(Number(val || 0) / 86400, 1) + ' days)';
-else if (k === 'temp') displayVal = self.formatNumber(self.toDisplayMetricValue ? self.toDisplayMetricValue('temp', val) : val) + ' ' + (self.getTempUnitLabel ? self.getTempUnitLabel() : '°C');
-html += '<tr class="py-1"><td class="py-1 px-3 border-round-xl bg-hubitat-neutral-10" style="overflow-wrap: anywhere;"><div class="flex align-items-center justify-content-between gap-3"><span class="font-semibold flex align-items-center gap-2 text-900"><i class="fa-regular ' + self.getDefaultIcon(k) + ' text-600 fa-fw"></i><span>' + escapeHtml(labels[k]) + '</span></span><span class="text-right">' + escapeHtml(displayVal) + '</span></div></td></tr>';
+else if (k === 'temp') { numVal = Number(self.toDisplayMetricValue ? self.toDisplayMetricValue('temp', val) : val); displayVal = self.formatNumber(numVal) + ' ' + (self.getTempUnitLabel ? self.getTempUnitLabel() : '°C'); }
+return { key: k, name: labels[k], num: isNaN(numVal) ? 0 : numVal, display: displayVal };
 });
-contentEl.innerHTML = html + '</table>';
+var sortCol = self.liveSortCol || 'name', sortAsc = (self.liveSortAsc !== false);
+rows.sort(function(a, b) {
+var cmp = (sortCol === 'value') ? (a.num - b.num) : a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+if (cmp === 0) cmp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+return sortAsc ? cmp : -cmp;
+});
+var iconFor = function(col) { return (sortCol !== col) ? 'fa-sort' : (sortAsc ? 'fa-arrow-up' : 'fa-arrow-down'); };
+var clsFor = function(col, extra) { return 'rc-sortable-th p-sortable-column' + (extra ? (' ' + extra) : '') + (sortCol === col ? ' is-sorted p-highlight' : ''); };
+var ariaFor = function(col) { return (sortCol !== col) ? 'none' : (sortAsc ? 'ascending' : 'descending'); };
+var html = '<div class="p-datatable p-component p-datatable-sm p-datatable-hoverable-rows rc-live-datatable"><table class="w-full p-datatable-table"><thead class="p-datatable-thead"><tr>' +
+'<th class="' + clsFor('name', '') + '" data-sort-col="name" data-p-sortable-column="true" aria-sort="' + ariaFor('name') + '" tabindex="0"><span class="rc-th-inner"><span>Metric</span><i class="fa-regular ' + iconFor('name') + '"></i></span></th>' +
+'<th class="' + clsFor('value', 'rc-th-right') + '" data-sort-col="value" data-p-sortable-column="true" aria-sort="' + ariaFor('value') + '" tabindex="0"><span class="rc-th-inner"><span>Live Value</span><i class="fa-regular ' + iconFor('value') + '"></i></span></th>' +
+'</tr></thead><tbody class="p-datatable-tbody">';
+rows.forEach(function(r) {
+html += '<tr><td><span class="font-semibold flex align-items-center gap-2 text-900"><i class="fa-regular ' + self.getDefaultIcon(r.key) + ' text-600 fa-fw"></i><span>' + escapeHtml(r.name) + '</span></span></td><td class="rc-td-right font-medium">' + escapeHtml(r.display) + '</td></tr>';
+});
+contentEl.innerHTML = html + '</tbody></table></div>';
+contentEl.querySelectorAll('.rc-sortable-th').forEach(function(th) {
+var toggleSort = function(ev) {
+if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+var col = th.getAttribute('data-sort-col') || 'name';
+if (self.liveSortCol === col) self.liveSortAsc = !(self.liveSortAsc !== false);
+else { self.liveSortCol = col; self.liveSortAsc = true; }
+self.renderAdvancedContent(self.liveMetrics);
+};
+th.addEventListener('click', toggleSort);
+th.addEventListener('keydown', function(ev) { if (ev.key === 'Enter' || ev.key === ' ') toggleSort(ev); });
+});
 },
 """)
     }
@@ -969,15 +1033,16 @@ return result;
 }
 var headers = parseCsvLine(lines[0]).map(function(h) { return h.toLowerCase().replace(/[^a-z0-9]/g, ''); });
 var records = [];
+var shortKeyMap = { uptime: 'u', freeOs: 'fo', cpuAvg: 'ca', totalJava: 'tj', freeJava: 'fj', directJava: 'dj', dbSize: 'db', storageSize: 'ls', gatewayPing: 'gp', packetLoss: 'pl', pingJitter: 'pj', temp: 'tp' };
 for (var i = 1; i < lines.length; i++) {
 var cols = parseCsvLine(lines[i]);
 if (cols.length < 2) continue;
 var row = {};
 for (var c = 0; c < headers.length; c++) {
 var colName = headers[c], colVal = cols[c] !== undefined ? cols[c] : '';
-if (colName === 'epoch' || colName === 'e') row.epoch = Number(colVal);
-else if (colName === 'timestamp' || colName === 'time' || colName === 't') row.time = colVal;
-else if (colName === 'annotation' || colName === 'a') row.annotation = colVal ? colVal.trim() : '';
+if (colName === 'epoch' || colName === 'e') row.e = Number(colVal);
+else if (colName === 'timestamp' || colName === 'time' || colName === 't') {}
+else if (colName === 'annotation' || colName === 'a') row.a = colVal ? colVal.trim() : '';
 else {
 var matchedKey = null, importFromF = false;
 if (colName === 'temperaturec' || colName === 'hubtemperaturec') { matchedKey = 'temp'; }
@@ -988,10 +1053,10 @@ var titleClean = (self.metricOptions[k] || k).toLowerCase().replace(/[^a-z0-9]/g
 if (colName === k.toLowerCase() || colName === titleClean) { matchedKey = k; if (k === 'temp' && colName === 'temperaturef') importFromF = true; }
 });
 }
-if (matchedKey) {
-var numParsed = (colVal !== '' && !isNaN(colVal)) ? Number(colVal) : colVal;
-if (matchedKey === 'temp' && importFromF && typeof numParsed === 'number') numParsed = Number(((numParsed - 32) * 5 / 9).toFixed(1));
-row[matchedKey] = numParsed;
+if (matchedKey && shortKeyMap[matchedKey] && colVal !== '' && !isNaN(colVal)) {
+var numParsed = Number(colVal);
+if (matchedKey === 'temp' && importFromF) numParsed = Number(((numParsed - 32) * 5 / 9).toFixed(1));
+row[shortKeyMap[matchedKey]] = numParsed;
 }
 }
 }
@@ -1025,7 +1090,8 @@ var origHtml = exportJsonBtn.innerHTML; exportJsonBtn.disabled = true; exportJso
 try { await self.loadSelectedDateFiles(); } finally { exportJsonBtn.disabled = false; exportJsonBtn.innerHTML = origHtml; }
 }
 if (!self.loadedDataPoints || self.loadedDataPoints.length === 0) { self.showNoticeModal('No Metric Data', 'No metric data available in the selected date range to export.', false); return; }
-var blob = new Blob([JSON.stringify(self.loadedDataPoints, null, 2)], { type: 'application/json;charset=utf-8;' });
+var jsonlContent = self.loadedDataPoints.map(function(it) { return JSON.stringify(self.buildSparsePointObj(it)); }).join('\\n') + '\\n';
+var blob = new Blob([jsonlContent], { type: 'application/json;charset=utf-8;' });
 var link = document.createElement('a'), url = URL.createObjectURL(blob);
 var rangeStr = (self.currentFromDate && self.currentToDate) ? (self.currentFromDate === self.currentToDate ? self.currentFromDate : (self.currentFromDate + '_to_' + self.currentToDate)) : self.formatLocalDateStr(new Date());
 link.setAttribute('href', url); link.setAttribute('download', 'rc_hub_metrics_' + rangeStr + '.json');

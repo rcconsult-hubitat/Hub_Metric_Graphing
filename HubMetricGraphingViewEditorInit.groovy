@@ -72,6 +72,14 @@ String getSubAppInitJs() {
 
             self.setupAccordionToggles(subAppAccordions);
 
+            if (window._rcMetricChildSpaCleanup) window._rcMetricChildSpaCleanup();
+            var spaCleanups = [];
+            window._rcMetricChildSpaCleanup = function() {
+                while (spaCleanups.length > 0) {
+                    try { spaCleanups.pop()(); } catch (eCl) {}
+                }
+            };
+
             if (rememberAcc) {
                 subAppAccordions.forEach(function(item) {
                     var el = document.getElementById(item.id);
@@ -81,11 +89,12 @@ String getSubAppInitJs() {
                     });
                 });
             } else {
-                window.addEventListener('pageshow', function(ev) {
-                    if (ev && ev.persisted) {
-                        applyAccordionInitialStates();
-                    }
-                });
+                var onChildPageShow = function(ev) {
+                    if (!document.getElementById('rcChildPageRoot')) { if (window._rcMetricChildSpaCleanup) window._rcMetricChildSpaCleanup(); return; }
+                    if (ev && ev.persisted) applyAccordionInitialStates();
+                };
+                window.addEventListener('pageshow', onChildPageShow);
+                spaCleanups.push(function() { window.removeEventListener('pageshow', onChildPageShow); });
             }
 
             var previewAcc = document.getElementById('previewAccordion');
@@ -494,16 +503,19 @@ String getSubAppInitJs() {
                     schedulePostReleaseRender();
                 });
 
-                window.addEventListener('blur', function() {
+                var onHeightWinBlur = function() {
+                    if (!document.getElementById('rcChildPageRoot')) return;
                     heldNonArrowKeys = {};
                     if (arrowHold.keyDown) {
                         releaseArrowHold(true);
                     } else {
                         schedulePostReleaseRender();
                     }
-                });
+                };
+                window.addEventListener('blur', onHeightWinBlur);
 
-                document.addEventListener('visibilitychange', function() {
+                var onHeightVisChange = function() {
+                    if (!document.getElementById('rcChildPageRoot')) return;
                     if (document.hidden) {
                         heldNonArrowKeys = {};
                         if (arrowHold.keyDown) {
@@ -512,7 +524,13 @@ String getSubAppInitJs() {
                             schedulePostReleaseRender();
                         }
                     }
-                });
+                };
+                document.addEventListener('visibilitychange', onHeightVisChange);
+                if (window._rcMetricHeightListenersCleanup) window._rcMetricHeightListenersCleanup();
+                window._rcMetricHeightListenersCleanup = function() {
+                    window.removeEventListener('blur', onHeightWinBlur);
+                    document.removeEventListener('visibilitychange', onHeightVisChange);
+                };
 
                 heightInput.addEventListener('input', function() {
                     if (arrowHold.keyDown) {
@@ -552,12 +570,17 @@ String getSubAppInitJs() {
                 self.setupHubitatThemeObserver();
             }
             if (window.matchMedia) {
-                window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function() {
+                if (window._rcMetricChildMqlCleanup) window._rcMetricChildMqlCleanup();
+                var childMql = window.matchMedia('(prefers-color-scheme: dark)');
+                var onChildMql = function() {
+                    if (!document.getElementById('rcChildPageRoot')) { if (window._rcMetricChildMqlCleanup) window._rcMetricChildMqlCleanup(); return; }
                     if (self.currentTheme === 'auto') {
                         self.applySubAppTheme('auto');
                         self.renderAllCharts();
                     }
-                });
+                };
+                childMql.addEventListener('change', onChildMql);
+                window._rcMetricChildMqlCleanup = function() { try { childMql.removeEventListener('change', onChildMql); } catch (eMq) {} };
             }
 
             document.getElementById('datePresetSelector').addEventListener('change', function(e) {
@@ -621,11 +644,13 @@ String getSubAppInitJs() {
         },
         setupWindowResizeListener: function() {
             var self = this;
-            if (self._hasWindowResizeListener) return;
-            self._hasWindowResizeListener = true;
+            if (window._rcMetricResizeCleanup) window._rcMetricResizeCleanup();
             var resizeTimer = null;
             var onWinResize = function() {
-                if (self._pageUnloading) return;
+                if (self._pageUnloading || !document.getElementById('rcChildPageRoot')) {
+                    if (!document.getElementById('rcChildPageRoot') && window._rcMetricResizeCleanup) window._rcMetricResizeCleanup();
+                    return;
+                }
                 if (resizeTimer) clearTimeout(resizeTimer);
                 resizeTimer = setTimeout(function() {
                     resizeTimer = null;
@@ -643,10 +668,13 @@ String getSubAppInitJs() {
             var cleanupResize = function() {
                 if (resizeTimer) clearTimeout(resizeTimer);
                 window.removeEventListener('resize', onWinResize);
+                window.removeEventListener('pagehide', cleanupResize);
+                window.removeEventListener('beforeunload', cleanupResize);
                 if (topWin) {
                     try { topWin.removeEventListener('resize', onWinResize); } catch (eRm) {}
                 }
             };
+            window._rcMetricResizeCleanup = cleanupResize;
             window.addEventListener('pagehide', cleanupResize);
             window.addEventListener('beforeunload', cleanupResize);
         },
@@ -717,6 +745,7 @@ String getSubAppInitJs() {
                     if (self._urlsHydrated) self.renderUrls();
                 }
             } catch (err) {
+                if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Failed saving Graph configuration.');
             } finally {
                 self._isSaving = false;
                 if (self._pendingSave) {
@@ -975,9 +1004,18 @@ String getSharedChartEndpointConfigJs() {
                 this.enableZoomPan = (params.get('zoom') === 'true');
                 this.enableSyncScrub = params.has('syncScrub') ? (params.get('syncScrub') === 'true') : true;
                 var parseParamJson = function(paramKey) {
+                    if (!params.has(paramKey)) return {};
+                    var rawVal = params.get(paramKey);
+                    if (!rawVal) return {};
                     try {
-                        if (params.has(paramKey)) return JSON.parse(decodeURIComponent(params.get(paramKey))) || {};
-                    } catch (e) {}
+                        var parsed = JSON.parse(rawVal);
+                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+                    } catch (e1) {
+                        try {
+                            var parsed2 = JSON.parse(decodeURIComponent(rawVal));
+                            if (parsed2 && typeof parsed2 === 'object' && !Array.isArray(parsed2)) return parsed2;
+                        } catch (e2) {}
+                    }
                     return {};
                 };
                 this.metricColors = parseParamJson('colors');

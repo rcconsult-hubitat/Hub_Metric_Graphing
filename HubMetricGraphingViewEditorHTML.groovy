@@ -91,6 +91,19 @@ String getSubAppCssBlock() {
             flex-direction: column;
             gap: 0.85rem;
         }
+        details.hubitat-accordion.rc-sub-accordion > summary {
+            padding: 0.72rem 0.95rem;
+            font-size: 0.92rem;
+            font-weight: 600;
+            background: var(--surface-ground, rgba(128, 128, 128, 0.06));
+            border-radius: var(--border-radius, 0.5rem);
+        }
+        details.hubitat-accordion.rc-sub-accordion[open] > summary {
+            border-bottom: 1px solid var(--surface-border, var(--border-color));
+            border-bottom-left-radius: 0;
+            border-bottom-right-radius: 0;
+            margin-bottom: 0.75rem;
+        }
         .rc-date-range-inline {
             display: flex;
             align-items: center;
@@ -440,9 +453,9 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         pendingLines           : pendingLines,
         collectionDisabled     : collectionDisabled,
         rememberChildAccordions: rememberChildAccordions
-    ]).replace("</script>", "<\\/script>")
+    ]).replaceAll("(?i)</script", "<\\\\/script")
 
-    String parentStaticVer = (boot.staticVersion ?: "v74").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v77").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricChildEditor_${CHILD_STATIC_VERSION}"
 
@@ -478,7 +491,7 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
 
     if (childToken) {
         String jsUrl = "/apps/api/${childIdStr}/api/asset?k=editor_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
-        sb.append("""<script>(function(){var b=${bootJson},fn='${mountFn}',u='${jsUrl}';try{var pId=String((b&&b.parentId)||'').trim(),bar=document.getElementById('divAppUISettings');if(pId&&pId!=='0'&&bar&&!document.getElementById('rcBackToParentWrap')){var pUrl='/installedapp/configure/'+encodeURIComponent(pId)+'/mainPage',w=document.createElement('div'),a=document.createElement('a'),ic=document.createElement('i'),ttl='Back to '+((b&&b.suiteTitle)||'Hub Metric Graphing'),tEl=document.getElementById('divAppUIAppTitle');w.id='rcBackToParentWrap';w.className='p-2';a.id='rcBackToParentLink';a.href=pUrl;a.title=ttl;a.setAttribute('aria-label',ttl);a.addEventListener('click',function(ev){if(ev&&(ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey||(ev.button!=null&&ev.button!==0)))return;if(ev){ev.preventDefault();ev.stopPropagation();}window.location.href=pUrl;});ic.className='fa-regular fa-arrow-left text-2xl';a.appendChild(ic);w.appendChild(a);if(tEl&&tEl.parentElement===bar)bar.insertBefore(w,tEl.nextSibling);else bar.insertBefore(w,bar.firstChild);}}catch(eB){}if(typeof window[fn]==='function'){window[fn](b);return;}var s=document.createElement('script');s.src=u;s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>""")
+        sb.append("""<script>(function(){var b=${bootJson},fn='${mountFn}',u='${jsUrl}';try{var pId=String((b&&b.parentId)||'').trim(),bar=document.getElementById('divAppUISettings');if(pId&&pId!=='0'&&bar&&!document.getElementById('rcBackToParentWrap')){var pUrl='/installedapp/configure/'+encodeURIComponent(pId)+'/mainPage',w=document.createElement('div'),a=document.createElement('a'),ic=document.createElement('span'),ttl='Back to '+((b&&b.suiteTitle)||'Hub Metric Graphing'),tEl=document.getElementById('divAppUIAppTitle');w.id='rcBackToParentWrap';w.className='p-1';a.id='rcBackToParentLink';a.href=pUrl;a.title=ttl;a.setAttribute('aria-label',ttl);a.className='p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0 no-underline';var goP=function(ev){if(ev&&(ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey||(ev.button!=null&&ev.button!==0)))return;if(ev){ev.preventDefault();ev.stopPropagation();}window.location.href=pUrl;};a.addEventListener('click',goP);a.addEventListener('keydown',function(ev){if(ev&&(ev.key==='Enter'||ev.key===' '))goP(ev);});ic.className='p-button-icon fa-regular fa-arrow-left';a.appendChild(ic);w.appendChild(a);if(tEl&&tEl.parentElement===bar)bar.insertBefore(w,tEl.nextSibling);else bar.insertBefore(w,bar.firstChild);}}catch(eB){}if(typeof window[fn]==='function'){window[fn](b);return;}var s=document.createElement('script');s.src=u;s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>""")
     } else {
         sb.append("<script>(function(){")
         sb.append(getChildEditorBundleJs())
@@ -499,7 +512,7 @@ String renderSharedGraphSettingsAccordionHtml() {
             <div class="rc-accordion-body">
                 <div class="rc-settings-grid">
                     <div class="rc-settings-left">
-                        <details id="generalSettingsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none hubitat-accordion" data-pc-name="card" data-pc-section="root">
+                        <details id="generalSettingsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none hubitat-accordion rc-sub-accordion" data-pc-name="card" data-pc-section="root">
                             <summary>
                                 <div class="hubitat-summary-left flex align-items-center">
                                     <span>General Settings</span>
@@ -635,7 +648,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                         </details>
                     </div>
                     <div class="rc-settings-right">
-                        <details id="visibleGraphsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none hubitat-accordion" data-pc-name="card" data-pc-section="root">
+                        <details id="visibleGraphsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none hubitat-accordion rc-sub-accordion" data-pc-name="card" data-pc-section="root">
                             <summary>
                                 <div class="hubitat-summary-left flex align-items-center">
                                     <span>Visible Graphs and Display Order</span>
@@ -650,7 +663,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                                 <div id="metricOrderList" class="flex flex-column gap-2"></div>
                             </div>
                         </details>
-                        <details id="eventAnnotationsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none hubitat-accordion" data-pc-name="card" data-pc-section="root">
+                        <details id="eventAnnotationsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none hubitat-accordion rc-sub-accordion" data-pc-name="card" data-pc-section="root">
                             <summary>
                                 <div class="hubitat-summary-left flex align-items-center">
                                     <span>Event Annotations</span>
@@ -707,7 +720,6 @@ String getSharedEditorMethodsJs() {
                 }
                 addCandidate(self.serverAppLabel);
                 addCandidate(self.appTypeName);
-                addCandidate('Hub Metric Graphing View');
                 if (self.cfg && self.cfg.label) addCandidate(self.cfg.label);
                 var nameInput = document.getElementById('subAppNameInput');
                 if (nameInput && nameInput.value) addCandidate(nameInput.value);
@@ -793,19 +805,24 @@ String getSharedEditorMethodsJs() {
                             var backTitle = 'Back to ' + suiteTitle;
                             var wrap = doc.createElement('div');
                             wrap.id = 'rcBackToParentWrap';
-                            wrap.className = 'p-2';
+                            wrap.className = 'p-1';
                             var link = doc.createElement('a');
                             link.id = 'rcBackToParentLink';
                             link.href = parentMainUrl;
                             link.title = backTitle;
                             link.setAttribute('aria-label', backTitle);
-                            link.addEventListener('click', function(ev) {
+                            link.className = 'p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0 no-underline';
+                            var goParent = function(ev) {
                                 if (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || (ev.button != null && ev.button !== 0))) return;
                                 if (ev) { ev.preventDefault(); ev.stopPropagation(); }
                                 window.location.href = parentMainUrl;
+                            };
+                            link.addEventListener('click', goParent);
+                            link.addEventListener('keydown', function(ev) {
+                                if (ev && (ev.key === 'Enter' || ev.key === ' ')) goParent(ev);
                             });
-                            var icon = doc.createElement('i');
-                            icon.className = 'fa-regular fa-arrow-left text-2xl';
+                            var icon = doc.createElement('span');
+                            icon.className = 'p-button-icon fa-regular fa-arrow-left';
                             link.appendChild(icon);
                             wrap.appendChild(link);
                             var titleEl = doc.getElementById('divAppUIAppTitle');
@@ -830,17 +847,19 @@ String getSharedEditorMethodsJs() {
             setTimeout(function() { self.syncHostPageTitleAndHeader(); }, 200);
             setTimeout(function() { self.syncHostPageTitleAndHeader(); }, 600);
             if (typeof MutationObserver === 'undefined') return;
+            if (window._rcMetricHostObsCleanup) window._rcMetricHostObsCleanup();
             var observers = [];
             var rafScheduled = false;
             function onMutate() {
                 if (self._pageUnloading || self._syncingHostHeader || rafScheduled) return;
-                if (window.frameElement && !window.frameElement.isConnected) {
+                if (!document.getElementById('rcChildPageRoot') || (window.frameElement && !window.frameElement.isConnected)) {
                     cleanupObservers();
                     return;
                 }
                 rafScheduled = true;
                 requestAnimationFrame(function() {
                     rafScheduled = false;
+                    if (!document.getElementById('rcChildPageRoot')) { cleanupObservers(); return; }
                     self.syncHostPageTitleAndHeader();
                 });
             }
@@ -857,7 +876,10 @@ String getSharedEditorMethodsJs() {
                 while (observers.length > 0) {
                     try { observers.pop().disconnect(); } catch (eDisc) {}
                 }
+                window.removeEventListener('pagehide', cleanupObservers);
+                window.removeEventListener('beforeunload', cleanupObservers);
             }
+            window._rcMetricHostObsCleanup = cleanupObservers;
             attachDocObserver(document);
             try {
                 if (window.parent && window.parent !== window && window.parent.document) {

@@ -4,7 +4,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 @Field static ConcurrentHashMap<String, String> CHILD_STATIC_CACHE = new ConcurrentHashMap<String, String>()
-@Field static final String CHILD_STATIC_VERSION = "v52"
+@Field static final String CHILD_STATIC_VERSION = "v56"
 @Field static final Pattern LIB_MARKER_PATTERN = ~/ \/\/ library marker [A-Za-z0-9_.:-]+, line \d+/
 @Field static final Pattern LINE_EDGE_WS_PATTERN = ~/(?m)^[ \t]+|[ \t]+$/
 @Field static final Pattern BLANK_LINES_PATTERN = ~/\r?\n(?:\r?\n)+/
@@ -178,6 +178,8 @@ void updated() {
 
 void uninstalled() {
     debugLog("uninstalled() called.")
+    unschedule()
+    unsubscribe()
     try {
         parent?.removeCachedChildViewEntry(app.id as Long)
     } catch (Exception ignored) {}
@@ -195,6 +197,7 @@ void ensureToken() {
     if (!state.accessToken) {
         try {
             createAccessToken()
+            debugLog("OAuth access token generated for Child Sub-App.")
         } catch (Exception e) {
             warnLog("Failed to generate OAuth token (verify OAuth is enabled on Hub Metric Graphing Graph in Apps Code): ${e.message}")
         }
@@ -314,24 +317,50 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     String rawViewLabel = (reqData?.label != null ? reqData.label : base.label)?.toString()?.replaceAll(UNSAFE_LABEL_CHARS_PATTERN, "")?.trim()?.take(100)
     String finalLabel = rawViewLabel ?: "Graph #${viewNum}".take(100)
 
+    String rawPreset = (reqData?.preset ?: base.preset ?: "month").toString().trim().toLowerCase()
+    String safePreset = (rawPreset in ["day", "week", "month", "year", "custom"]) ? rawPreset : "month"
+
+    String rawFrom = (reqData?.fromDate != null ? reqData.fromDate : (base.fromDate ?: "")).toString().trim()
+    String safeFrom = (rawFrom ==~ ISO_DATE_PATTERN) ? rawFrom : ""
+
+    String rawTo = (reqData?.toDate != null ? reqData.toDate : (base.toDate ?: "")).toString().trim()
+    String safeTo = (rawTo ==~ ISO_DATE_PATTERN) ? rawTo : ""
+
+    String rawGran = (reqData?.granularity ?: base.granularity ?: "60").toString().trim()
+    String safeGran = (rawGran in ["1", "5", "15", "60"]) ? rawGran : "60"
+
+    String rawYScale = (reqData?.yScale ?: base.yScale ?: "adjusted").toString().trim().toLowerCase()
+    String safeYScale = (rawYScale in ["adjusted", "full"]) ? rawYScale : "adjusted"
+
+    String rawTheme = (reqData?.theme ?: base.theme ?: "auto").toString().trim().toLowerCase()
+    String safeTheme = (rawTheme in ["auto", "light", "dark"]) ? rawTheme : "auto"
+
+    Closure<String> normBool = { def val, String defVal ->
+        if (val == null) return defVal
+        String s = val.toString().trim().toLowerCase()
+        if (s == "true" || s == "1") return "true"
+        if (s == "false" || s == "0") return "false"
+        return defVal
+    }
+
     return [
         viewNumber : viewNum,
         label      : finalLabel,
         metrics    : metricsList,
         metricOrder: orderList,
-        preset     : (reqData?.preset ?: base.preset ?: "month").toString(),
-        fromDate   : (reqData?.fromDate != null ? reqData.fromDate : (base.fromDate ?: "")).toString(),
-        toDate     : (reqData?.toDate != null ? reqData.toDate : (base.toDate ?: "")).toString(),
-        granularity: (reqData?.granularity ?: base.granularity ?: "60").toString(),
-        yScale     : (reqData?.yScale ?: base.yScale ?: "adjusted").toString(),
-        annotation : (reqData?.annotation != null ? reqData.annotation : (base.annotation ?: "true")).toString(),
-        showTitles : (reqData?.showTitles != null ? reqData.showTitles : (base.showTitles ?: "true")).toString(),
-        showStats  : (reqData?.showStats != null ? reqData.showStats : (base.showStats ?: "true")).toString(),
-        theme      : (reqData?.theme ?: base.theme ?: "auto").toString(),
+        preset     : safePreset,
+        fromDate   : safeFrom,
+        toDate     : safeTo,
+        granularity: safeGran,
+        yScale     : safeYScale,
+        annotation : normBool(reqData?.annotation != null ? reqData.annotation : base.annotation, "true"),
+        showTitles : normBool(reqData?.showTitles != null ? reqData.showTitles : base.showTitles, "true"),
+        showStats  : normBool(reqData?.showStats != null ? reqData.showStats : base.showStats, "true"),
+        theme      : safeTheme,
         cols       : safeCols,
         height     : safeHeight,
-        zoom       : (reqData?.zoom != null ? reqData.zoom : (base.zoom ?: "false")).toString(),
-        syncScrub  : (reqData?.syncScrub != null ? reqData.syncScrub : (base.syncScrub ?: "true")).toString(),
+        zoom       : normBool(reqData?.zoom != null ? reqData.zoom : base.zoom, "false"),
+        syncScrub  : normBool(reqData?.syncScrub != null ? reqData.syncScrub : base.syncScrub, "true"),
         colors     : cleanColors,
         labels     : cleanLabels,
         annVis     : cleanAnnVis,
@@ -389,8 +418,14 @@ Map getEffectiveConfig() {
 }
 
 def handleApiUpdateConfig() {
-    if (!isConstantTimeTokenValid(params.access_token as String) || !isEditorKeyValid(params.editor_key as String)) {
+    if (!isConstantTimeTokenValid(params.access_token as String)) {
         return render(status: 401, text: "Unauthorized")
+    }
+    def reqPayload = request.JSON
+    String providedEditorKey = (params.editor_key ?: (reqPayload instanceof Map ? reqPayload.editor_key : null)) as String
+    if (!isEditorKeyValid(providedEditorKey)) {
+        warnLog("Rejected forbidden /api/updateConfig request (invalid or missing editor_key).")
+        return render(status: 403, text: "Forbidden")
     }
     try {
         ensureToken()
@@ -399,7 +434,7 @@ def handleApiUpdateConfig() {
         Long childId = app.id as Long
         String childToken = (state.accessToken ?: "") as String
 
-        Map updatedConfig = sanitizeViewConfigPayload(request.JSON, existing, viewNum)
+        Map updatedConfig = sanitizeViewConfigPayload(reqPayload, existing, viewNum)
         updatedConfig.id = childId
         Map urls = buildViewUrlsForChild(childId, childToken, updatedConfig)
 
@@ -429,7 +464,7 @@ def handleApiGetMetricFile() {
     TimeZone tz = location.timeZone ?: TimeZone.getDefault()
     String todayStr = new Date(now()).format("yyyy-MM-dd", tz)
     Boolean isImm = Boolean.valueOf(dateStr && (dateStr ==~ ISO_DATE_PATTERN) && dateStr < todayStr)
-    String text = parent?.readMetricFileTextForDate(dateStr) ?: ""
+    String text = parent?.readMetricFileResponseText(dateStr, params.since, params.granularity) ?: ""
     Map<String, String> hdrs = (isImm && text)
         ? ["Cache-Control": "private, max-age=604800, immutable"]
         : ["Cache-Control": "no-store"]
@@ -440,7 +475,7 @@ def handleApiGetMetricFilesBatch() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
         return render(status: 401, text: "Unauthorized")
     }
-    Map payload = parent?.buildMetricFilesBatchPayload(params.from, params.to, params.dates) ?: [success: false, files: [:]]
+    Map payload = parent?.buildMetricFilesBatchPayload(params.from, params.to, params.dates, params.todaySinceEpoch, params.granularity) ?: [success: false, files: [:]]
     Boolean isImm = (payload.immutable == true)
     Map<String, String> hdrs = isImm
         ? ["Cache-Control": "private, max-age=604800, immutable"]
