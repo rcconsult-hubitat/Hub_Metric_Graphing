@@ -4,13 +4,13 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 @Field static ConcurrentHashMap<String, String> CHILD_STATIC_CACHE = new ConcurrentHashMap<String, String>()
-@Field static final String CHILD_STATIC_VERSION = "v56"
+@Field static final String CHILD_STATIC_VERSION = "v61"
 @Field static final Pattern LIB_MARKER_PATTERN = ~/ \/\/ library marker [A-Za-z0-9_.:-]+, line \d+/
 @Field static final Pattern LINE_EDGE_WS_PATTERN = ~/(?m)^[ \t]+|[ \t]+$/
 @Field static final Pattern BLANK_LINES_PATTERN = ~/\r?\n(?:\r?\n)+/
 @Field static final Pattern HEIGHT_SETTING_PATTERN = ~/^(-?\d+(?:\.\d+)?)\s*(px|%|vh|rem|em)?$/
 @Field static final Pattern HEX_COLOR_PATTERN = ~/^#[0-9a-fA-F]{6}$/
-@Field static final Pattern MODE_KEY_PATTERN = ~/^mode_[a-z0-9_]+$/
+@Field static final Pattern MODE_KEY_PATTERN = ~/^mode_[a-z0-9_\u00C0-\u024F]+$/
 @Field static final Pattern ISO_DATE_PATTERN = ~/^\d{4}-\d{2}-\d{2}$/
 @Field static final Pattern UNSAFE_LABEL_CHARS_PATTERN = ~/[\r\n<>]/
 @Field static final Pattern LOG_TOKEN_REDACT_PATTERN = Pattern.compile('(?i)(access_token|editor_key|token|api_key|apikey|secret|password|authorization)=([^\\s&",;\']+)')
@@ -22,6 +22,7 @@ definition(
     parent: "rcHubMetricGraph:Hub Metric Graphing",
     description: "Child Graph sub-app for configuring, previewing, and rendering interactive Fullscreen and multi-graph SVG views for Hub Metric Graphing.",
     category: "Utility",
+    version: "1.4.0",
     iconUrl: "",
     iconX2Url: "",
     installOnOpen: true,
@@ -55,21 +56,28 @@ String sanitizeLogMessage(String msg) {
 void debugLog(String msg) {
     try {
         if (parent?.isDebugEnabled()) {
-            log.debug("[${app.label ?: 'Hub Metric Graphing Graph'} #${app.id}] ${sanitizeLogMessage(msg)}")
+            log.debug("[Hub Metric Graphing Graph #${app.id}] ${sanitizeLogMessage(msg)}")
         }
     } catch (Exception ignored) {}
 }
 
 void warnLog(String msg) {
-    log.warn("[${app.label ?: 'Hub Metric Graphing Graph'} #${app.id}] ${sanitizeLogMessage(msg)}")
+    log.warn("[Hub Metric Graphing Graph #${app.id}] ${sanitizeLogMessage(msg)}")
 }
 
 void errorLog(String msg) {
-    log.error("[${app.label ?: 'Hub Metric Graphing Graph'} #${app.id}] ${sanitizeLogMessage(msg)}")
+    log.error("[Hub Metric Graphing Graph #${app.id}] ${sanitizeLogMessage(msg)}")
 }
 
 String stripLibraryMarkers(String s) {
     return s ? LIB_MARKER_PATTERN.matcher(s).replaceAll("") : ""
+}
+
+String safeInlineJson(def obj) {
+    return groovy.json.JsonOutput.toJson(obj)
+        .replace("</", "<\\/")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
 }
 
 String compactStaticAsset(String raw) {
@@ -178,11 +186,25 @@ void updated() {
 
 void uninstalled() {
     debugLog("uninstalled() called.")
-    unschedule()
-    unsubscribe()
+    try { unschedule() } catch (Exception e) { debugLog("Uninstall unschedule note: ${e.message ?: e.class.simpleName}") }
+    try { unsubscribe() } catch (Exception e) { debugLog("Uninstall unsubscribe note: ${e.message ?: e.class.simpleName}") }
+    try { removeAllInUseGlobalVar() } catch (Exception e) { debugLog("Uninstall globalVar note: ${e.message ?: e.class.simpleName}") }
     try {
-        parent?.removeCachedChildViewEntry(app.id as Long)
-    } catch (Exception ignored) {}
+        if (parent == null || parent.isParentUninstalling() || (parent.getChildApps()?.size() ?: 0) <= 1) {
+            CHILD_STATIC_CACHE.clear()
+        }
+    } catch (Exception e) {
+        CHILD_STATIC_CACHE.clear()
+        debugLog("Cleared CHILD_STATIC_CACHE during uninstall fallback: ${e.message ?: e.class.simpleName}")
+    }
+    try {
+        if (app?.id != null && parent != null && !parent.isParentUninstalling()) {
+            parent.removeCachedChildViewEntry(app.id as Long)
+        }
+    } catch (Exception e) {
+        debugLog("Uninstall parent cache notify note: ${e.message ?: e.class.simpleName}")
+    }
+    try { state.clear() } catch (Exception e) { debugLog("Uninstall state note: ${e.message ?: e.class.simpleName}") }
 }
 
 void initialize() {
@@ -329,6 +351,9 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
     String rawGran = (reqData?.granularity ?: base.granularity ?: "60").toString().trim()
     String safeGran = (rawGran in ["1", "5", "15", "60"]) ? rawGran : "60"
 
+    String rawSmoothing = (reqData?.smoothing ?: base.smoothing ?: "off").toString().trim().toLowerCase()
+    String safeSmoothing = (rawSmoothing in ["off", "light", "medium", "high"]) ? rawSmoothing : "off"
+
     String rawYScale = (reqData?.yScale ?: base.yScale ?: "adjusted").toString().trim().toLowerCase()
     String safeYScale = (rawYScale in ["adjusted", "full"]) ? rawYScale : "adjusted"
 
@@ -352,6 +377,7 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
         fromDate   : safeFrom,
         toDate     : safeTo,
         granularity: safeGran,
+        smoothing  : safeSmoothing,
         yScale     : safeYScale,
         annotation : normBool(reqData?.annotation != null ? reqData.annotation : base.annotation, "true"),
         showTitles : normBool(reqData?.showTitles != null ? reqData.showTitles : base.showTitles, "true"),
@@ -371,37 +397,38 @@ Map sanitizeViewConfigPayload(def reqData, Map existingCfg = null, Integer viewN
 }
 
 Map buildViewUrlsForChild(Long childId, String childToken, Map cfg) {
-    String tokenParam = "access_token=${childToken ?: ''}"
+    String tokenEnc = URLEncoder.encode((childToken ?: "").toString(), "UTF-8")
+    String tokenParam = "access_token=${tokenEnc}"
+    String childIdEnc = URLEncoder.encode((childId != null ? childId.toString() : ""), "UTF-8")
     List<String> metrics = (cfg.metrics instanceof List) ? cfg.metrics : []
-    String metricsStr = metrics.join(",")
-    String preset = (cfg.preset ?: "month").toString()
-    String fromDate = (cfg.fromDate ?: "").toString()
-    String toDate = (cfg.toDate ?: "").toString()
-    String gran = (cfg.granularity ?: "60").toString()
-    String yScale = (cfg.yScale ?: "adjusted").toString()
-    String ann = (cfg.annotation ?: "true").toString()
-    String showTitles = (cfg.showTitles ?: "true").toString()
-    String showStats = (cfg.showStats ?: "true").toString()
-    String theme = (cfg.theme ?: "auto").toString()
-    String cols = (cfg.cols ?: "1").toString()
-    String height = (cfg.height ?: "320px").toString()
-    String zoom = (cfg.zoom ?: "false").toString()
-    String syncScrub = (cfg.syncScrub ?: "true").toString()
-
+    String metricsEnc = URLEncoder.encode(metrics.join(","), "UTF-8")
+    String presetEnc = URLEncoder.encode((cfg.preset ?: "month").toString(), "UTF-8")
+    String fromDateEnc = URLEncoder.encode((cfg.fromDate ?: "").toString(), "UTF-8")
+    String toDateEnc = URLEncoder.encode((cfg.toDate ?: "").toString(), "UTF-8")
+    String granEnc = URLEncoder.encode((cfg.granularity ?: "60").toString(), "UTF-8")
+    String smoothingEnc = URLEncoder.encode((cfg.smoothing ?: "off").toString(), "UTF-8")
+    String yScaleEnc = URLEncoder.encode((cfg.yScale ?: "adjusted").toString(), "UTF-8")
+    String annEnc = URLEncoder.encode((cfg.annotation ?: "true").toString(), "UTF-8")
+    String showTitlesEnc = URLEncoder.encode((cfg.showTitles ?: "true").toString(), "UTF-8")
+    String showStatsEnc = URLEncoder.encode((cfg.showStats ?: "true").toString(), "UTF-8")
+    String themeEnc = URLEncoder.encode((cfg.theme ?: "auto").toString(), "UTF-8")
+    String colsEnc = URLEncoder.encode((cfg.cols ?: "1").toString(), "UTF-8")
+    String heightEnc = URLEncoder.encode((cfg.height ?: "320px").toString(), "UTF-8")
+    String zoomEnc = URLEncoder.encode((cfg.zoom ?: "false").toString(), "UTF-8")
+    String syncScrubEnc = URLEncoder.encode((cfg.syncScrub ?: "true").toString(), "UTF-8")
     String colorsEnc = URLEncoder.encode(groovy.json.JsonOutput.toJson(cfg.colors ?: [:]), "UTF-8")
     String labelsEnc = URLEncoder.encode(groovy.json.JsonOutput.toJson(cfg.labels ?: [:]), "UTF-8")
     String annVisEnc = URLEncoder.encode(groovy.json.JsonOutput.toJson(cfg.annVis ?: [:]), "UTF-8")
     String annColorsEnc = URLEncoder.encode(groovy.json.JsonOutput.toJson(cfg.annColors ?: [:]), "UTF-8")
     String annLabelsEnc = URLEncoder.encode(groovy.json.JsonOutput.toJson(cfg.annLabels ?: [:]), "UTF-8")
-    String heightEnc = URLEncoder.encode(height, "UTF-8")
 
-    String queryParams = "metrics=${metricsStr}&preset=${preset}&fromDate=${fromDate}&toDate=${toDate}&granularity=${gran}&yScale=${yScale}&annotation=${ann}&showTitles=${showTitles}&showStats=${showStats}&theme=${theme}&cols=${cols}&height=${heightEnc}&zoom=${zoom}&syncScrub=${syncScrub}&colors=${colorsEnc}&labels=${labelsEnc}&annVis=${annVisEnc}&annColors=${annColorsEnc}&annLabels=${annLabelsEnc}&${tokenParam}"
+    String queryParams = "metrics=${metricsEnc}&preset=${presetEnc}&fromDate=${fromDateEnc}&toDate=${toDateEnc}&granularity=${granEnc}&smoothing=${smoothingEnc}&yScale=${yScaleEnc}&annotation=${annEnc}&showTitles=${showTitlesEnc}&showStats=${showStatsEnc}&theme=${themeEnc}&cols=${colsEnc}&height=${heightEnc}&zoom=${zoomEnc}&syncScrub=${syncScrubEnc}&colors=${colorsEnc}&labels=${labelsEnc}&annVis=${annVisEnc}&annColors=${annColorsEnc}&annLabels=${annLabelsEnc}&${tokenParam}"
 
     return [
         svgUrl              : "/apps/api/${childId}/svg?${queryParams}",
-        compactSvgUrl       : "/apps/api/${childId}/svg?id=${childId}&${tokenParam}",
+        compactSvgUrl       : "/apps/api/${childId}/svg?id=${childIdEnc}&${tokenParam}",
         fullscreenUrl       : "/apps/api/${childId}/fullscreen?${queryParams}",
-        compactFullscreenUrl: "/apps/api/${childId}/fullscreen?id=${childId}&${tokenParam}"
+        compactFullscreenUrl: "/apps/api/${childId}/fullscreen?id=${childIdEnc}&${tokenParam}"
     ]
 }
 
@@ -419,13 +446,24 @@ Map getEffectiveConfig() {
 
 def handleApiUpdateConfig() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
-    def reqPayload = request.JSON
-    String providedEditorKey = (params.editor_key ?: (reqPayload instanceof Map ? reqPayload.editor_key : null)) as String
+    Map reqPayload = null
+    Boolean jsonMalformed = false
+    try {
+        def parsed = request?.JSON
+        if (parsed instanceof Map) reqPayload = (Map) parsed
+    } catch (Exception ex) {
+        jsonMalformed = true
+        debugLog("Malformed JSON on /api/updateConfig: ${ex.message}")
+    }
+    String providedEditorKey = (params.editor_key ?: reqPayload?.editor_key) as String
     if (!isEditorKeyValid(providedEditorKey)) {
         warnLog("Rejected forbidden /api/updateConfig request (invalid or missing editor_key).")
-        return render(status: 403, text: "Forbidden")
+        return render(status: 403, contentType: "text/plain; charset=utf-8", text: "Forbidden")
+    }
+    if (jsonMalformed) {
+        return render(status: 400, contentType: "application/json; charset=utf-8", data: '{"success":false,"error":"Malformed JSON request body."}')
     }
     try {
         ensureToken()
@@ -445,20 +483,20 @@ def handleApiUpdateConfig() {
         parent.updateCachedChildViewEntry(childId, updatedConfig)
         debugLog("Updated config: preset=${updatedConfig.preset}, granularity=${updatedConfig.granularity}m, metrics=${updatedConfig.metrics?.size() ?: 0}")
 
-        return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([
+        return render(contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([
             success: true,
             config : updatedConfig,
             urls   : urls
         ]))
     } catch (Exception e) {
         errorLog("handleApiUpdateConfig error: ${e.message}")
-        return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Failed to update Graph configuration."]))
+        return render(status: 400, contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: false, error: "Failed to update Graph configuration."]))
     }
 }
 
 def handleApiGetMetricFile() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
     String dateStr = (params.date ?: "").toString().trim()
     TimeZone tz = location.timeZone ?: TimeZone.getDefault()
@@ -473,7 +511,7 @@ def handleApiGetMetricFile() {
 
 def handleApiGetMetricFilesBatch() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
     Map payload = parent?.buildMetricFilesBatchPayload(params.from, params.to, params.dates, params.todaySinceEpoch, params.granularity) ?: [success: false, files: [:]]
     Boolean isImm = (payload.immutable == true)
@@ -485,7 +523,7 @@ def handleApiGetMetricFilesBatch() {
 
 def handleApiChildStaticAsset() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
     String k = (params.k ?: "").toString().trim()
     Map<String, String> immHeaders = ["Cache-Control": "private, max-age=31536000, immutable"]
@@ -502,15 +540,15 @@ def handleApiChildStaticAsset() {
     if (k == "svg_js") {
         return render(contentType: "application/javascript; charset=utf-8", headers: immHeaders, data: getChildSvgBundleJs())
     }
-    return render(status: 404, text: "Not found")
+    return render(status: 404, contentType: "text/plain; charset=utf-8", text: "Not found")
 }
 
 def handleApiGetLiveMetrics() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
     Map snap = parent?.getLiveMetricSnapshotMap() ?: [success: false]
-    return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson(snap))
+    return render(contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson(snap))
 }
 
 Map childMainPage() {
@@ -534,22 +572,22 @@ Map childMainPage() {
 
 def renderCompactFullscreenEndpoint() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "401 Unauthorized: Invalid or missing access token.")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "401 Unauthorized: Invalid or missing access token.")
     }
     debugLog("Rendering Fullscreen view endpoint.")
     Map cfg = (params.metrics && !params.id) ? null : (getEffectiveConfig() + [id: app.id])
     String html = generateStandaloneHtml(cfg)
-    return render(contentType: "text/html", data: html)
+    return render(contentType: "text/html; charset=utf-8", data: html)
 }
 
 def renderCompactSvgEndpoint() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "401 Unauthorized: Invalid or missing access token.")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "401 Unauthorized: Invalid or missing access token.")
     }
     debugLog("Rendering SVG view endpoint.")
     Map cfg = (params.metrics && !params.id) ? null : (getEffectiveConfig() + [id: app.id])
     String html = generateSvgHtml(cfg)
-    return render(contentType: "text/html", data: html)
+    return render(contentType: "text/html; charset=utf-8", data: html)
 }
 
 #include rcHubMetricGraph.HubMetricGraphingViewChartUI

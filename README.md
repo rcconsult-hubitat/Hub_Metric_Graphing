@@ -74,7 +74,7 @@ The **Metrics to Collect** section includes a Hubitat UI2 metric picker with a l
 | | **Poll Interval** | `1 Minute` *(fixed)* | Fixed at 1-minute resolution (~10 KB/day compressed) for consistent time-series alignment. |
 | | **Data Retention (Days)** | `365` | Number of days (`1` to `3650`) to retain daily `.json.gz` files in Hubitat File Manager before automatic nightly cleanup. |
 | **Metrics to Collect** | **5 min. CPU Average (%)** | `Enabled` | 5-minute OS load average of the hub processor. |
-| *(12-Metric UI2 Picker)* | **Database Size (MB / H2 Disk)** | `Enabled` | On-disk size of Hubitat's internal H2 database. |
+| *(12-Metric UI2 Picker)* | **Database Size (MB)** | `Enabled` | On-disk size of Hubitat's internal H2 database. |
 | | **Direct Java (MB)** | `Enabled` | Off-heap / Direct ByteBuffer memory used by the JVM and Netty I/O. |
 | | **Free Java (MB)** | `Enabled` | Unused memory inside the current JVM heap allocation. |
 | | **Free OS (MB)** | `Enabled` | Available Linux operating system memory reported by the hub. |
@@ -98,7 +98,7 @@ The **Metrics to Collect** section includes a Hubitat UI2 metric picker with a l
 - **Live Values**: Real-time sortable Hubitat UI2 table (sorted alphabetically by default) showing the latest sampled reading for every enabled metric, formatted with your Hubitat `12h`/`24h` time format, `°C`/`°F` temperature scale, and browser-locale thousand/decimal markers.
 - **File Management**:
   - **Export Metric Data**: Select any recorded `From` / `To` date range and download combined records as compact **JSON** (JSON Lines, canonical `°C`) or **CSV** (matching your hub's `°C`/`°F` unit header, including event annotations).
-  - **Import Metric Data**: Upload external `.json` (compact JSON Lines / Columnar Delta v2) or `.csv` backups into Hubitat File Manager (merges by timestamp and automatically normalizes `Temperature (°F)` CSV columns into canonical `°C`).
+  - **Import Metric Data**: Upload external `.json` (compact JSON Lines / Columnar Delta v2) or `.csv` backups matching the current unified metric column headers (or raw metric keys) into Hubitat File Manager (merges by timestamp and automatically normalizes `Hub Temperature (°F)` CSV columns into canonical `°C`).
   - **Import Events Retroactively**: Scans Hubitat's Location Event log and local backup records to backfill past reboots, firmware updates, cloud backups/failures, local backups, mode changes, and Zigbee radio on/off events into existing daily metric files with live progress status (`✓ Backfilled X events (Y days)`). *(Note: Wi-Fi, Ethernet, Z-Wave, and Matter on/off events are recorded live going forward, as Hubitat does not retain historical timestamps for them.)*
   - **Hubitat File Manager**: Quick shortcut to `/hub/fileManager`.
   - **Reset Storage (`Clear All Data`)**: Confirmation-protected wipe of all `rc_hub_metrics_*` files and caches.
@@ -115,6 +115,7 @@ Each child Graph includes a top-bar **`←` Back to Hub Metric Graphing** button
 | **Graph Name** | Free text (up to 100 chars) | Auto-named | Updates the child app's label in Hubitat's **Apps** list and Graph headers. |
 | **Date Range** | `Latest Day`, `Latest Week`, `Latest Month`, `Latest Year`, `Specific Date Range...` | `Latest Month` | Time window of daily `.json` / `.json.gz` files to load and plot. |
 | **View Granularity** | `Raw (1m)`, `5-Minute Average`, `15-Minute Average`, `1-Hour Average` | `1-Hour Average` | Downsamples data over 5, 15, or 60-minute buckets to smooth noise and accelerate multi-month views. |
+| **Graph Smoothing** | `Off (Raw Data)`, `Light`, `Medium`, `High` | `Off (Raw Data)` | Applies a non-destructive median despike + 2-pass moving-average trend filter to the plotted curve without altering stored raw values or Min/Max/Avg stats. |
 | **Y-Axis Scaling** | `Full Range`, `Adjusted Range (±10%)` | `Adjusted Range (±10%)` | `Full Range` anchors the Y-axis at `0` (`0.0–4.0` for CPU); `Adjusted Range` zooms `±10%` around visible min/max values with metric-aware step multiples (`0.1` CPU up to `4.0`, `1 ms` ping, `1%` packet loss). |
 | **Graph Titles** | `Show Titles`, `Hide Titles` | `Show Titles` | Toggles the header title above each metric card. |
 | **Min / Max / Avg Stats** | `Show Stats`, `Hide Stats` | `Show Stats` | Toggles the **Max**, **Min**, and **Avg** summary badges beneath each chart. |
@@ -150,6 +151,7 @@ Every Graph provides ready-to-copy **Fullscreen** (interactive Chart.js) and **S
 | `preset` | `day`, `week`, `month`, `year`, `custom` | `month` | Time window preset to load. |
 | `fromDate` / `toDate` | `YYYY-MM-DD` | — | Start and end dates when `preset=custom`. |
 | `granularity` | `1`, `5`, `15`, `60` | `60` | Aggregation interval in minutes (`1` = Raw 1m, `60` = 1-Hour Average). |
+| `smoothing` | `off`, `light`, `medium`, `high` | `off` | Non-destructive curve smoothing (`off` plots raw/granular values; stats remain exact). |
 | `yScale` | `adjusted`, `full` | `adjusted` | `adjusted` zooms `±10%` around min/max; `full` anchors at `0`. |
 | `showTitles` / `showStats` | `true`, `false` | `true` | Show or hide chart titles and Min/Avg/Max summary badges. |
 | `theme` | `auto`, `light`, `dark` | `auto` | Color theme (`auto` follows browser/OS dark mode). |

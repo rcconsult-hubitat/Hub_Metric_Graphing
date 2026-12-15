@@ -8,13 +8,14 @@ library(
 
 String getSharedChartPreloadLinks(Boolean includeZoom = false) {
     String zoomPreloads = includeZoom ? stripLibraryMarkers("""
-        <link rel="preload" href="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js" as="script">
-        <link rel="preload" href="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js" as="script">
+        <link rel="preload" href="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js" as="script" integrity="sha384-Cs3dgUx6+jDxxuqHvVH8Onpyj2LF1gKZurLDlhqzuJmUqVYMJ0THTWpxK5Z086Zm" crossorigin="anonymous">
+        <link rel="preload" href="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js" as="script" integrity="sha384-zPzbVRXfR492Sd5D+HydTYCxxgHAfgVO8KERbLlpeH5unsmbAEXrscGUUqLZG9BM" crossorigin="anonymous">
     """) : ""
     return stripLibraryMarkers("""
         <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-        <link rel="preload" href="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" as="script">
-        <link rel="preload" href="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js" as="script">
+        <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+        <link rel="preload" href="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" as="script" integrity="sha384-JUh163oCRItcbPme8pYnROHQMC6fNKTBWtRG3I3I0erJkzNgL7uxKlNwcrcFKeqF" crossorigin="anonymous">
+        <link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-annotation/3.0.1/chartjs-plugin-annotation.min.js" as="script" integrity="sha512-Hn1w6YiiFw6p6S2lXv6yKeqTk0PLVzeCwWY9n32beuPjQ5HLcvz5l2QsP+KilEr1ws37rCTw3bZpvfvVIeTh0Q==" crossorigin="anonymous">
         ${zoomPreloads}
     """)
 }
@@ -22,10 +23,16 @@ String getSharedChartPreloadLinks(Boolean includeZoom = false) {
 String getSubAppJsPrelude() {
     return getCachedChildStaticString("subAppJsPrelude") {
         stripLibraryMarkers("""
+var CDN_SRI_MAP = {
+'https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js': 'sha384-JUh163oCRItcbPme8pYnROHQMC6fNKTBWtRG3I3I0erJkzNgL7uxKlNwcrcFKeqF',
+'https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-annotation/3.0.1/chartjs-plugin-annotation.min.js': 'sha512-Hn1w6YiiFw6p6S2lXv6yKeqTk0PLVzeCwWY9n32beuPjQ5HLcvz5l2QsP+KilEr1ws37rCTw3bZpvfvVIeTh0Q==',
+'https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js': 'sha384-Cs3dgUx6+jDxxuqHvVH8Onpyj2LF1gKZurLDlhqzuJmUqVYMJ0THTWpxK5Z086Zm',
+'https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js': 'sha384-zPzbVRXfR492Sd5D+HydTYCxxgHAfgVO8KERbLlpeH5unsmbAEXrscGUUqLZG9BM'
+};
 function loadScriptChain(urls, callback, skipReadyFlag) {
 var list = Array.isArray(urls) ? urls.filter(Boolean) : [];
 if (list.length === 0) {
-if (!skipReadyFlag) window._rcChartLibsReady = true;
+if (!skipReadyFlag) window._rcMetricChartLibsReady = true;
 if (callback) callback();
 return;
 }
@@ -35,7 +42,7 @@ if (finished) return;
 remaining--;
 if (remaining <= 0) {
 finished = true;
-if (!skipReadyFlag) window._rcChartLibsReady = true;
+if (!skipReadyFlag) window._rcMetricChartLibsReady = true;
 if (callback) callback();
 }
 }
@@ -54,6 +61,10 @@ return;
 var s = document.createElement('script');
 s.src = currentUrl;
 s.async = false;
+if (CDN_SRI_MAP[currentUrl]) {
+s.crossOrigin = 'anonymous';
+s.integrity = CDN_SRI_MAP[currentUrl];
+}
 s.setAttribute('data-loading', 'true');
 s.onload = function() {
 s.removeAttribute('data-loading');
@@ -62,6 +73,7 @@ markOneDone();
 };
 s.onerror = function() {
 s.removeAttribute('data-loading');
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Failed loading script:', currentUrl);
 markOneDone();
 };
 document.head.appendChild(s);
@@ -69,7 +81,7 @@ document.head.appendChild(s);
 }
 if (remaining === 0) {
 finished = true;
-if (!skipReadyFlag) window._rcChartLibsReady = true;
+if (!skipReadyFlag) window._rcMetricChartLibsReady = true;
 if (callback) callback();
 }
 }
@@ -83,17 +95,17 @@ String getSubAppCssBlock() {
         .rc-settings-grid {
             display: grid;
             grid-template-columns: 1fr;
-            gap: 0.85rem;
+            gap: 1rem;
             align-items: start;
         }
         .rc-settings-left, .rc-settings-right {
             display: flex;
             flex-direction: column;
-            gap: 0.85rem;
+            gap: 1rem;
         }
         details.hubitat-accordion.rc-sub-accordion > summary {
-            padding: 0.72rem 0.95rem;
-            font-size: 0.92rem;
+            padding: 0.75rem 1rem;
+            font-size: 1rem;
             font-weight: 600;
             background: var(--surface-ground, rgba(128, 128, 128, 0.06));
             border-radius: var(--border-radius, 0.5rem);
@@ -102,16 +114,49 @@ String getSubAppCssBlock() {
             border-bottom: 1px solid var(--surface-border, var(--border-color));
             border-bottom-left-radius: 0;
             border-bottom-right-radius: 0;
-            margin-bottom: 0.75rem;
+            padding-bottom: 0.75rem;
+            margin-bottom: 0;
+        }
+        details.hubitat-accordion.rc-sub-accordion > .rc-accordion-body {
+            padding: 1.25rem;
+        }
+        #generalSettingsAccordion > .rc-accordion-body, #urlsAccordion .rc-urls-fields {
+            gap: 1.25rem !important;
+        }
+        .rc-cfg-field {
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+            width: 100%;
+        }
+        .rc-cfg-field > label {
+            font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif);
+            font-size: 1rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            margin: 0 0 0.375rem 0 !important;
+            padding: 0 0 0 0.25rem !important;
+            display: flex;
+            align-items: center;
+            line-height: 1.4;
+        }
+        #subAppNameInput, #fsHeightInput, #childSvgFull, #childSvgCompact, #childFsFull, #childFsCompact {
+            height: 2.75rem !important;
+            min-height: 2.75rem !important;
+            padding: 0.5rem 1rem !important;
+            font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important;
+            font-size: 1rem !important;
+            border-radius: 1.5rem !important;
+            box-sizing: border-box !important;
         }
         .rc-date-range-inline {
             display: flex;
             align-items: center;
-            gap: 0.6rem;
+            gap: 0.5rem;
             margin-top: 0.5rem;
-            padding: 0.6rem 0.75rem;
-            background-color: var(--surface-card, #ffffff);
-            border: 1px solid var(--surface-border, #dee2e6);
+            padding: 0.5rem 0.75rem;
+            background-color: var(--surface-card, var(--bg-primary));
+            border: 1px solid var(--surface-border, var(--border-color));
             border-radius: var(--border-radius, 0.5rem);
         }
         .rc-date-range-inline .p-dropdown {
@@ -127,19 +172,17 @@ String getSubAppCssBlock() {
             width: 100%;
             min-height: 180px;
             padding: 0.75rem 1rem 2.25rem 1rem;
-            gap: 18px;
+            gap: 1rem;
             box-sizing: border-box;
         }
         #chartsLoadingSpinner .rc-loading-text {
-            font-size: 20px;
+            font-size: 1rem;
             line-height: 1.4;
             font-weight: 400;
-            color: var(--text-color, #212529);
+            color: var(--text-color, var(--text-primary));
         }
-        #chartsLoadingSpinner .hubitat-progress-spinner {
-            width: 56px !important;
-            height: 56px !important;
-            font-size: 20px !important;
+        #chartsLoadingSpinner .fa-spinner {
+            font-size: 1.5rem !important;
         }
         .metric-item-row {
             display: flex;
@@ -147,13 +190,15 @@ String getSubAppCssBlock() {
             justify-content: space-between;
             flex-wrap: nowrap;
             gap: 0.5rem;
-            padding: 0.45rem 0.75rem;
+            min-height: 2.75rem;
+            padding: 0.5rem 0.75rem;
             margin-bottom: 0;
-            border: 1px solid var(--surface-border, #dee2e6);
+            border: 1px solid var(--surface-border, var(--border-color));
             border-radius: var(--border-radius, 0.5rem);
-            background-color: var(--surface-card, #ffffff);
+            background-color: var(--surface-card, var(--bg-primary));
             cursor: grab;
             user-select: none;
+            box-sizing: border-box;
             box-shadow: none !important;
             transition: background-color 0.15s ease, border-color 0.15s ease;
         }
@@ -162,22 +207,24 @@ String getSubAppCssBlock() {
         }
         .metric-item-row.dragging { opacity: 0.45; border: 1px dashed var(--primary-color, #3f51b5); }
         .metric-item-row.drag-over { border-top: 2px solid var(--primary-color, #3f51b5); }
-        .metric-item-left { display: flex; align-items: center; gap: 0.65rem; flex: 1 1 auto; min-width: 0; }
-        .metric-item-row .p-inputswitch { margin-right: 0.15rem; flex-shrink: 0; }
+        .metric-item-left { display: flex; align-items: center; gap: 0.75rem; flex: 1 1 auto; min-width: 0; }
+        .metric-item-row .p-inputswitch { margin-right: 0; flex-shrink: 0; }
         input.p-inputtext.metric-title-input, .metric-title-input {
-            height: 2.2rem !important;
-            min-height: 2.2rem !important;
-            padding: 0.3rem 0.75rem !important;
-            font-size: 0.875rem !important;
+            height: 2.4rem !important;
+            min-height: 2.4rem !important;
+            padding: 0.375rem 0.875rem !important;
+            font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important;
+            font-size: 1rem !important;
             flex: 1 1 auto !important;
             min-width: 140px !important;
             box-sizing: border-box !important;
         }
         .rc-sensor-mini-btn {
-            font-size: 0.875rem !important;
-            padding: 0 0.85rem !important;
-            height: 2.2rem !important;
-            min-height: 2.2rem !important;
+            font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important;
+            font-size: 1rem !important;
+            padding: 0 1rem !important;
+            height: 2.4rem !important;
+            min-height: 2.4rem !important;
             white-space: nowrap !important;
             width: auto !important;
             min-width: 0 !important;
@@ -190,7 +237,7 @@ String getSubAppCssBlock() {
             height: 26px !important;
             min-width: 26px !important;
             max-width: 26px !important;
-            border: 1px solid var(--surface-border, #dee2e6) !important;
+            border: 1px solid var(--surface-border, var(--border-color)) !important;
             border-radius: 50% !important;
             padding: 0 !important;
             margin: 0 2px !important;
@@ -205,24 +252,24 @@ String getSubAppCssBlock() {
         .metric-order-tag {
             font-size: 0.75rem !important;
             font-weight: 600 !important;
-            color: var(--text-color-secondary, #6c757d) !important;
+            color: var(--text-color-secondary, var(--text-secondary)) !important;
             min-width: 22px;
             text-align: right;
         }
         .drag-handle {
-            color: var(--text-color-secondary, #6c757d);
-            font-size: 0.95rem;
+            color: var(--text-color-secondary, var(--text-secondary));
+            font-size: 0.875rem;
             line-height: 1;
             margin-right: 2px;
             cursor: grab;
         }
         .chart-card-main {
             position: relative;
-            background: var(--surface-card, #ffffff);
+            background: var(--surface-card, var(--bg-primary));
             border-radius: var(--border-radius, 0.5rem);
-            padding: 0.85rem 1rem;
-            margin-bottom: 0.85rem;
-            border: 1px solid var(--surface-border, #dee2e6);
+            padding: 1rem;
+            margin-bottom: 1rem;
+            border: 1px solid var(--surface-border, var(--border-color));
             box-shadow: none;
             min-width: 0;
             box-sizing: border-box;
@@ -232,20 +279,20 @@ String getSubAppCssBlock() {
         .chart-card-main.drag-over { border-top: 2px solid var(--primary-color, #3f51b5); }
         .chart-card-drag-handle {
             position: absolute;
-            top: 0.55rem;
-            left: 0.65rem;
+            top: 0.5rem;
+            left: 0.75rem;
             z-index: 10;
-            color: var(--text-color-secondary, #6c757d);
-            font-size: 1.1rem;
+            color: var(--text-color-secondary, var(--text-secondary));
+            font-size: 1rem;
             line-height: 1;
-            padding: 0.2rem 0.35rem;
-            border-radius: 0.35rem;
+            padding: 0.25rem 0.375rem;
+            border-radius: 0.375rem;
             cursor: grab;
             user-select: none;
             transition: color 0.15s ease, background-color 0.15s ease;
         }
         .chart-card-drag-handle:hover {
-            color: var(--text-color, #212529);
+            color: var(--text-color, var(--text-primary));
             background-color: var(--surface-hover, rgba(0, 0, 0, 0.05));
         }
         .chart-card-drag-handle:active {
@@ -261,34 +308,35 @@ String getSubAppCssBlock() {
             padding: 0 1.75rem;
             box-sizing: border-box;
             overflow-wrap: anywhere;
-            gap: 0.45rem;
+            gap: 0.5rem;
             margin-bottom: 0.5rem;
             font-weight: 600 !important;
             font-size: 1rem !important;
-            color: var(--text-color, #212529) !important;
+            color: var(--text-color, var(--text-primary)) !important;
         }
-        .rc-chart-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 0.5rem; flex-wrap: wrap; gap: 0.4rem; }
-        .rc-chart-badges { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-left: auto; }
+        .rc-chart-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 0.5rem; flex-wrap: wrap; gap: 0.5rem; }
+        .rc-chart-badges { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-left: auto; }
         .rc-chart-canvas-wrap { position: relative; height: 260px; max-height: 260px; width: 100%; }
+        .rc-smoothing-help-popup { width: 400px !important; max-width: calc(100vw - 24px) !important; }
         .ann-group-section {
             display: flex;
             flex-direction: column;
-            gap: 0.45rem;
-            padding: 0.65rem 0.75rem;
-            border: 1px solid var(--surface-border, #dee2e6);
+            gap: 0.5rem;
+            padding: 0.75rem;
+            border: 1px solid var(--surface-border, var(--border-color));
             border-radius: var(--border-radius, 0.5rem);
             background-color: var(--surface-ground, rgba(128, 128, 128, 0.06));
         }
         .ann-group-header {
             display: flex;
             align-items: center;
-            gap: 0.45rem;
-            font-size: 0.78rem;
+            gap: 0.5rem;
+            font-size: 0.75rem;
             font-weight: 700;
             text-transform: uppercase;
             letter-spacing: 0.03em;
-            color: var(--text-color-secondary, #6c757d);
-            padding-left: 0.15rem;
+            color: var(--text-color-secondary, var(--text-secondary));
+            padding-left: 0.25rem;
         }
         """)
     }
@@ -331,6 +379,7 @@ String getChildEditorBundleJs() {
             currentTheme: 'auto',
             currentYScale: 'adjusted',
             currentGranularity: '60',
+            currentSmoothing: 'off',
             currentPreset: 'month',
             currentAnnotation: 'true',
             showTitles: 'true',
@@ -361,7 +410,7 @@ String getChildEditorBundleJs() {
         ChildEditorApp.init();
         var initLibs = [
             'https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js',
-            'https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js'
+            'https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-annotation/3.0.1/chartjs-plugin-annotation.min.js'
         ];
         if (ChildEditorApp.enableZoomPan) {
             initLibs.push(
@@ -428,7 +477,7 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         </div>
     """)
 
-    String bootJson = groovy.json.JsonOutput.toJson([
+    String bootJson = safeInlineJson([
         appId                  : childIdStr,
         childId                : childIdStr,
         parentId               : parentIdStr,
@@ -453,9 +502,9 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         pendingLines           : pendingLines,
         collectionDisabled     : collectionDisabled,
         rememberChildAccordions: rememberChildAccordions
-    ]).replaceAll("(?i)</script", "<\\\\/script")
+    ])
 
-    String parentStaticVer = (boot.staticVersion ?: "v77").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v82").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricChildEditor_${CHILD_STATIC_VERSION}"
 
@@ -466,7 +515,7 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         String cssHref = "/apps/api/${childIdStr}/api/asset?k=child_css&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&access_token=${tokenEnc}"
         sb.append("<style class=\"rc-critical-style\">")
         sb.append(boot.criticalCss ?: "")
-        sb.append("#chartsLoadingSpinner{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;width:100%;min-height:180px;padding:0.75rem 1rem 2.25rem 1rem;gap:18px;box-sizing:border-box}</style>")
+        sb.append("#chartsLoadingSpinner{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;width:100%;min-height:180px;padding:0.75rem 1rem 2.25rem 1rem;gap:1rem;box-sizing:border-box}</style>")
         sb.append("<link rel=\"stylesheet\" href=\"${cssHref}\">")
     } else {
         sb.append("<style class=\"rc-theme-style\">")
@@ -483,10 +532,10 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
     sb.append(renderSharedGraphSettingsAccordionHtml())
 
     // 2. Preview Accordion (Middle - open by default)
-    sb.append("""<details id="previewAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root" open><summary><div class="hubitat-summary-left"><span>Preview</span></div><span id="previewAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div id="mainChartsContainer"><div id="chartsLoadingSpinner"><div class="rc-loading-text">Please wait, loading graphs ...</div><span class="hubitat-progress-spinner" role="status" aria-label="Loading"></span></div></div></div></details>""")
+    sb.append("""<details id="previewAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root" open><summary><div class="hubitat-summary-left"><span>Preview</span></div><span id="previewAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div id="mainChartsContainer"><div id="chartsLoadingSpinner"><div class="rc-loading-text">Please wait, loading graphs ...</div><i class="fa-regular fa-spinner fa-spin text-2xl text-600" role="status" aria-label="Loading"></i></div></div></div></details>""")
 
     // 3. Fullscreen and SVG Image URLs Accordion (Bottom - always minimized on load)
-    sb.append("""<details id="urlsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Fullscreen and SVG Image URLs</span></div><span id="urlsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div class="flex flex-column gap-3"><div class="flex flex-column gap-1"><label for="childSvgFull" class="font-bold pl-2 flex align-items-center"><span>SVG URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Standalone SVG image URL with all graph, color, and annotation parameters embedded directly in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="flex flex-column gap-1"><label for="childSvgCompact" class="font-bold pl-2 flex align-items-center"><span>Compact SVG URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short SVG image URL that loads this Graph's saved settings automatically by ID. Any changes made above take effect immediately without changing this URL.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="flex flex-column gap-1"><label for="childFsFull" class="font-bold pl-2 flex align-items-center"><span>Fullscreen URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Interactive Chart.js fullscreen page URL with all parameters embedded in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="flex flex-column gap-1"><label for="childFsCompact" class="font-bold pl-2 flex align-items-center"><span>Fullscreen Compact URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short interactive fullscreen URL tied to App ID #${childIdStr}. Updating settings above automatically updates this view.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div></div></div></details>""")
+    sb.append("""<details id="urlsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Fullscreen and SVG Image URLs</span></div><span id="urlsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div class="rc-urls-fields flex flex-column"><div class="rc-cfg-field"><label for="childSvgFull"><span>SVG URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Standalone SVG image URL with all graph, color, and annotation parameters embedded directly in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="rc-cfg-field"><label for="childSvgCompact"><span>Compact SVG URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short SVG image URL that loads this Graph's saved settings automatically by ID. Any changes made above take effect immediately without changing this URL.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="rc-cfg-field"><label for="childFsFull"><span>Fullscreen URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Interactive Chart.js fullscreen page URL with all parameters embedded in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="rc-cfg-field"><label for="childFsCompact"><span>Fullscreen Compact URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short interactive fullscreen URL tied to App ID #${childIdStr}. Updating settings above automatically updates this view.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div></div></div></details>""")
     sb.append("</div>")
 
     if (childToken) {
@@ -516,20 +565,20 @@ String renderSharedGraphSettingsAccordionHtml() {
                             <summary>
                                 <div class="hubitat-summary-left flex align-items-center">
                                     <span>General Settings</span>
-                                    <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Configure the Graph name, date range, granularity, scaling, titles, stats, theme, zoom, layout, and graph height.</span></span>
+                                    <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Configure the Graph name, date range, granularity, smoothing, scaling, titles, stats, crosshair (synchronized scrubbing), theme, zoom, columns, and graph height.</span></span>
                                 </div>
                                 <span id="generalSettingsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span>
                             </summary>
                             <div class="rc-accordion-body">
-                                <div class="flex flex-column gap-1">
-                                    <label for="subAppNameInput" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="subAppNameInput">
                                         <span>Graph Name</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Name of this Graph in Hub Metric Graphing and your Hubitat Apps list. Leave empty or edit as desired.</span></span>
                                     </label>
                                     <input type="text" id="subAppNameInput" class="p-inputtext p-component w-full border-round-3xl" placeholder="e.g. All metrics" aria-label="Graph Name" data-pc-name="inputtext" data-pc-section="root">
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="datePresetSelector" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="datePresetSelector">
                                         <span>Date Range</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Select which time window of recorded metric files to load and display on the graphs.</span></span>
                                     </label>
@@ -541,13 +590,13 @@ String renderSharedGraphSettingsAccordionHtml() {
                                         <option value="custom">Specific Date Range...</option>
                                     </select>
                                     <div id="customDateRangeGroup" class="rc-date-range-inline" style="display:none;">
-                                        <select id="dateFilterFrom" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select>
+                                        <select id="dateFilterFrom" class="p-inputtext p-component border-round-3xl rc-pv-select-compact" data-pc-name="inputtext" data-pc-section="root"></select>
                                         <span class="text-sm text-600 font-semibold">to</span>
-                                        <select id="dateFilterTo" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select>
+                                        <select id="dateFilterTo" class="p-inputtext p-component border-round-3xl rc-pv-select-compact" data-pc-name="inputtext" data-pc-section="root"></select>
                                     </div>
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="granularitySelector" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="granularitySelector">
                                         <span>View Granularity</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Aggregate data points over 5, 15, or 60 minutes to smooth out short spikes and speed up long-range views.</span></span>
                                     </label>
@@ -558,59 +607,71 @@ String renderSharedGraphSettingsAccordionHtml() {
                                         <option value="60" selected>1-Hour Average</option>
                                     </select>
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="yScaleSelector" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="smoothingSelector">
+                                        <span>Graph Smoothing</span>
+                                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup rc-smoothing-help-popup"><span class="block mb-1">Smooths the displayed graph line only &mdash; stored raw metric data and Min/Max/Avg stats are never altered:</span><span class="block mb-1"><strong>Off:</strong> Plots exact raw/granular metric readings with no filtering.</span><span class="block mb-1"><strong>Light:</strong> Removes brief 1&ndash;3 min CPU/ping spikes (~7m median + moving average) while keeping fast real changes.</span><span class="block mb-1"><strong>Medium:</strong> Filters out short background jitter and step noise (~15m median + weighted average) while keeping memory/CPU trends crisp.</span><span class="block"><strong>High:</strong> Applies a broad ~30&ndash;45m median + weighted trend filter for clean long-term multi-day curves.</span></span></span>
+                                    </label>
+                                    <select id="smoothingSelector" class="p-inputtext p-component w-full border-round-3xl" data-pc-name="inputtext" data-pc-section="root">
+                                        <option value="off" selected>Off (Raw Data)</option>
+                                        <option value="light">Light</option>
+                                        <option value="medium">Medium</option>
+                                        <option value="high">High</option>
+                                    </select>
+                                </div>
+                                <div class="rc-cfg-field">
+                                    <label for="yScaleSelector">
                                         <span>Y-Axis Scaling</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Full Range starts the Y-axis at 0. Adjusted Range zooms the Y-axis to ±10% around the visible min/max values.</span></span>
                                     </label>
                                     <select id="yScaleSelector" class="p-inputtext p-component w-full border-round-3xl" data-pc-name="inputtext" data-pc-section="root">
-                                        <option value="full">Full Range</option>
                                         <option value="adjusted" selected>Adjusted Range (±10%)</option>
+                                        <option value="full">Full Range</option>
                                     </select>
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="showTitlesSelector" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="showTitlesSelector">
                                         <span>Graph Titles</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Show or hide the metric title header above each graph card.</span></span>
                                     </label>
                                     <select id="showTitlesSelector" class="p-inputtext p-component w-full border-round-3xl" data-pc-name="inputtext" data-pc-section="root">
-                                        <option value="true" selected>Show Titles</option>
                                         <option value="false">Hide Titles</option>
+                                        <option value="true" selected>Show Titles</option>
                                     </select>
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="showStatsSelector" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="showStatsSelector">
                                         <span>Min / Max / Avg Stats</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Show or hide the Maximum, Minimum, and Average summary badges on each graph card.</span></span>
                                     </label>
                                     <select id="showStatsSelector" class="p-inputtext p-component w-full border-round-3xl" data-pc-name="inputtext" data-pc-section="root">
-                                        <option value="true" selected>Show Stats</option>
                                         <option value="false">Hide Stats</option>
+                                        <option value="true" selected>Show Stats</option>
                                     </select>
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="syncScrubbingSelector" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="syncScrubbingSelector">
                                         <span>Crosshair / Synchronized Scrubbing</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">When enabled, hovering over any graph draws a vertical time crosshair and displays synchronized tooltips across all visible graphs at that exact timestamp.</span></span>
                                     </label>
                                     <select id="syncScrubbingSelector" class="p-inputtext p-component w-full border-round-3xl" data-pc-name="inputtext" data-pc-section="root">
-                                        <option value="true" selected>Enabled (Sync All Tooltips &amp; Crosshairs)</option>
                                         <option value="false">Disabled</option>
+                                        <option value="true" selected>Enabled (Sync All Tooltips &amp; Crosshairs)</option>
                                     </select>
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="themeSelector" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="themeSelector">
                                         <span>Theme</span>
-                                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Choose Light or Dark mode, or Auto to follow your browser/OS color scheme.</span></span>
+                                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Choose Auto to follow your Hubitat UI2 or system color scheme, or force Dark or Light mode.</span></span>
                                     </label>
                                     <select id="themeSelector" class="p-inputtext p-component w-full border-round-3xl" data-pc-name="inputtext" data-pc-section="root">
-                                        <option value="auto" selected>Auto (System Default)</option>
-                                        <option value="light">Light</option>
+                                        <option value="auto" selected>Auto (Follow Hubitat / System)</option>
                                         <option value="dark">Dark</option>
+                                        <option value="light">Light</option>
                                     </select>
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="zoomPanSelector" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="zoomPanSelector">
                                         <span>Graph Zoom &amp; Pan</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Enable mouse-wheel/pinch zooming and click-drag panning along the time axis.</span></span>
                                     </label>
@@ -619,8 +680,8 @@ String renderSharedGraphSettingsAccordionHtml() {
                                         <option value="true">Enabled</option>
                                     </select>
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="layoutSelector" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="layoutSelector">
                                         <span>Columns</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Choose how many columns (1 to 10) to display per row. Additional selected graphs automatically wrap onto the next row(s).</span></span>
                                     </label>
@@ -637,8 +698,8 @@ String renderSharedGraphSettingsAccordionHtml() {
                                         <option value="10">10 Columns</option>
                                     </select>
                                 </div>
-                                <div class="flex flex-column gap-1">
-                                    <label for="fsHeightInput" class="font-bold pl-2 flex align-items-center">
+                                <div class="rc-cfg-field">
+                                    <label for="fsHeightInput">
                                         <span>Graph Height</span>
                                         <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Height of each graph in px (min 100px), % or vh (0 to 100% of viewport), rem, or em. Tap or hold Up/Down arrow keys to adjust in 1-unit steps with accelerating speed.</span></span>
                                     </label>
@@ -652,7 +713,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                             <summary>
                                 <div class="hubitat-summary-left flex align-items-center">
                                     <span>Visible Graphs and Display Order</span>
-                                    <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Toggle metrics to show them, drag rows (or drag the ⠿ handle in the upper-left corner of any graph in Preview) to reorder, edit the text box to rename a graph, or click the color swatch to customize its line color.</span></span>
+                                    <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Toggle metrics to show them, drag rows (or drag the grip handle in the upper-left corner of any graph in Preview) to reorder, edit the text box to rename a graph, or click the color swatch to customize its line color.</span></span>
                                 </div>
                                 <span id="visibleGraphsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span>
                             </summary>
@@ -910,6 +971,7 @@ String getSharedEditorMethodsJs() {
                 fromDate: valOf('dateFilterFrom', self.currentFromDate || ''),
                 toDate: valOf('dateFilterTo', self.currentToDate || ''),
                 granularity: valOf('granularitySelector', self.currentGranularity || '60'),
+                smoothing: valOf('smoothingSelector', self.currentSmoothing || 'off'),
                 yScale: valOf('yScaleSelector', self.currentYScale || 'adjusted'),
                 annotation: anyAnnEnabled ? 'true' : 'false',
                 showTitles: valOf('showTitlesSelector', self.showTitles || 'true'),
@@ -948,7 +1010,7 @@ String getSharedEditorMethodsJs() {
                 var titleInput = '<input type="text" class="p-inputtext p-component w-full border-round-3xl metric-title-input" data-pc-name="inputtext" data-pc-section="root" data-metric="' + k + '" value="' + safeTitle + '" placeholder="' + safeDefaultTitle + '" aria-label="Edit graph name" title="Edit graph name">';
                 html += '<div class="metric-item-row" draggable="true" data-index="' + idx + '">' +
                         '<div class="metric-item-left">' +
-                        '<span class="drag-handle">⠿</span>' +
+                        '<span class="drag-handle"><i class="fa-regular fa-grip-dots-vertical" aria-hidden="true"></i></span>' +
                         switchHtml +
                         '<i class="fa-regular ' + iconClass + ' text-600 fa-fw flex-shrink-0"></i>' +
                         titleInput +
@@ -1066,7 +1128,7 @@ String getSharedEditorMethodsJs() {
             var modeKeys = Object.keys(self.annotationCatalog).filter(function(k) { return k.indexOf('mode_') === 0; }).sort(function(a, b) {
                 var la = (self.annotationCatalog[a] && self.annotationCatalog[a].label) || a;
                 var lb = (self.annotationCatalog[b] && self.annotationCatalog[b].label) || b;
-                return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
+                return natCmp(la, lb);
             });
             var groupsSpec = [
                 {
@@ -1079,7 +1141,7 @@ String getSharedEditorMethodsJs() {
                 },
                 {
                     title: 'Hub Modes',
-                    icon: 'fa-compass',
+                    icon: 'fa-house-night',
                     rows: modeKeys.length > 0 ? [modeKeys] : []
                 },
                 {
@@ -1117,7 +1179,7 @@ String getSharedEditorMethodsJs() {
             var extraKeys = Object.keys(self.annotationCatalog).filter(function(k) { return !assignedKeys[k]; }).sort(function(a, b) {
                 var la = (self.annotationCatalog[a] && self.annotationCatalog[a].label) || a;
                 var lb = (self.annotationCatalog[b] && self.annotationCatalog[b].label) || b;
-                return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
+                return natCmp(la, lb);
             });
             if (extraKeys.length > 0) {
                 groupsSpec.push({
@@ -1127,16 +1189,19 @@ String getSharedEditorMethodsJs() {
                 });
             }
             groupsSpec.sort(function(a, b) {
-                return a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' });
+                return natCmp(a.title, b.title);
             });
             function renderAnnotationRowHtml(rowKeys) {
                 var validKeys = rowKeys.filter(function(k) { return Boolean(self.annotationCatalog[k]); });
                 if (validKeys.length === 0) return '';
                 if (validKeys.length > 1) {
-                    var isChecked = validKeys.every(function(k) { return self.annotationVisibility[k] !== false; });
-                    validKeys.forEach(function(k) { self.annotationVisibility[k] = isChecked; });
+                    var isIndividualModeGroup = validKeys.every(function(k) { return k.indexOf('mode_') === 0; });
+                    var isChecked = isIndividualModeGroup ? false : validKeys.every(function(k) { return self.annotationVisibility[k] !== false; });
+                    if (!isIndividualModeGroup) {
+                        validKeys.forEach(function(k) { self.annotationVisibility[k] = isChecked; });
+                    }
                     var checked = isChecked ? 'checked' : '';
-                    var switchHtml = '<div class="p-inputswitch p-component p-inputswitch-fixed-width' + (isChecked ? ' p-highlight' : '') + '" data-pc-name="inputswitch" data-pc-section="root" data-p-highlight="' + (isChecked ? 'true' : 'false') + '" data-p-disabled="false" style="position: relative;">' +
+                    var sharedSwitchHtml = '<div class="p-inputswitch p-component p-inputswitch-fixed-width' + (isChecked ? ' p-highlight' : '') + '" data-pc-name="inputswitch" data-pc-section="root" data-p-highlight="' + (isChecked ? 'true' : 'false') + '" data-p-disabled="false" style="position: relative;">' +
                                      '<input class="p-inputswitch-input ann-vis-chk" type="checkbox" role="switch" id="ann_chk_' + validKeys.join('_') + '" data-ann="' + validKeys.join(',') + '" aria-checked="' + (isChecked ? 'true' : 'false') + '" data-pc-section="input" ' + checked + '>' +
                                      '<span class="p-inputswitch-slider" data-pc-section="slider"></span>' +
                                      '</div>';
@@ -1148,9 +1213,17 @@ String getSharedEditorMethodsJs() {
                         var currentColor = self.sanitizeHexColor(self.annotationColors && self.annotationColors[k], meta.color);
                         var titleInput = '<input type="text" class="p-inputtext p-component w-full border-round-3xl metric-title-input ann-title-input" style="min-width:0;" data-pc-name="inputtext" data-pc-section="root" data-ann="' + k + '" value="' + escapeHtml(currentTitle) + '" placeholder="' + escapeHtml(defaultTitle) + '" aria-label="Edit annotation title" title="Edit annotation title">';
                         var colorInput = '<input type="color" class="metric-color-input ann-color-input" data-ann="' + k + '" value="' + currentColor + '" title="Click to choose annotation color">';
+                        var rowLeftControl = (idx === 0 ? sharedSwitchHtml : spacerHtml);
+                        if (isIndividualModeGroup) {
+                            var itemChecked = (self.annotationVisibility[k] !== false);
+                            rowLeftControl = '<div class="p-inputswitch p-component p-inputswitch-fixed-width' + (itemChecked ? ' p-highlight' : '') + '" data-pc-name="inputswitch" data-pc-section="root" data-p-highlight="' + (itemChecked ? 'true' : 'false') + '" data-p-disabled="false" style="position: relative;">' +
+                                             '<input class="p-inputswitch-input ann-vis-chk" type="checkbox" role="switch" id="ann_chk_' + k + '" data-ann="' + k + '" aria-checked="' + (itemChecked ? 'true' : 'false') + '" data-pc-section="input" ' + (itemChecked ? 'checked' : '') + '>' +
+                                             '<span class="p-inputswitch-slider" data-pc-section="slider"></span>' +
+                                             '</div>';
+                        }
                         return '<div class="flex align-items-center justify-content-between gap-2 w-full min-w-0">' +
                                '<div class="metric-item-left">' +
-                               (idx === 0 ? switchHtml : spacerHtml) +
+                               rowLeftControl +
                                '<i class="fa-regular ' + meta.icon + ' text-600 fa-fw flex-shrink-0"></i>' +
                                titleInput +
                                '</div>' +
@@ -1195,7 +1268,7 @@ String getSharedEditorMethodsJs() {
                     var ka = a[0], kb = b[0];
                     var la = (self.annotationCatalog[ka] && self.annotationCatalog[ka].label) || ka;
                     var lb = (self.annotationCatalog[kb] && self.annotationCatalog[kb].label) || kb;
-                    return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
+                    return natCmp(la, lb);
                 });
                 var rowsHtml = sortedRows.map(renderAnnotationRowHtml).filter(Boolean).join('');
                 if (!rowsHtml) return;

@@ -18,6 +18,7 @@ String getSharedJsPrelude() {
 window._rcHubTempScale = '${tempScale}';
 window._rcHubTimeFormat = '${timeFmt}';
 function escapeHtml(str) { if (!str) return ''; return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
+function natCmp(a, b) { return String(a || '').localeCompare(String(b || ''), 'da', { numeric: true, sensitivity: 'base' }); }
 window.initHubitatPrimeSwitches = function(rootEl) {
 var root = rootEl || document;
 if (!window._pvSwitchFormFlushBound) {
@@ -29,10 +30,10 @@ if (swLabel.closest && swLabel.closest('#rcModernMetricSelector')) return;
 var cb = swLabel.querySelector('input[type="checkbox"]'); if (!cb) return;
 var txtEl = swLabel.querySelector('.mdl-switch__label'), labelHtml = txtEl ? txtEl.innerHTML : '';
 var rowWrap = document.createElement('div'); rowWrap.className = 'flex align-items-center py-1';
-var pvSwitch = document.createElement('div'), isChecked = Boolean(cb.checked);
-pvSwitch.className = 'p-inputswitch p-component p-inputswitch-fixed-width mr-3' + (isChecked ? ' p-highlight' : '');
+var pvSwitch = document.createElement('div'), isChecked = Boolean(cb.checked), isDisabled = Boolean(cb.disabled);
+pvSwitch.className = 'p-inputswitch p-component p-inputswitch-fixed-width mr-3' + (isChecked ? ' p-highlight' : '') + (isDisabled ? ' p-disabled' : '');
 pvSwitch.setAttribute('data-pc-name', 'inputswitch'); pvSwitch.setAttribute('data-pc-section', 'root');
-pvSwitch.setAttribute('data-p-highlight', isChecked ? 'true' : 'false'); pvSwitch.setAttribute('data-p-disabled', cb.disabled ? 'true' : 'false');
+pvSwitch.setAttribute('data-p-highlight', isChecked ? 'true' : 'false'); pvSwitch.setAttribute('data-p-disabled', isDisabled ? 'true' : 'false');
 pvSwitch.style.position = 'relative';
 cb.classList.remove('mdl-switch__input'); cb.classList.add('p-inputswitch-input');
 cb.setAttribute('role', 'switch'); cb.setAttribute('aria-checked', isChecked ? 'true' : 'false'); cb.setAttribute('data-pc-section', 'input');
@@ -42,7 +43,7 @@ swLabel.querySelectorAll('input[type="hidden"]').forEach(function(hid) { rowWrap
 pvSwitch.appendChild(cb); pvSwitch.appendChild(slider); rowWrap.appendChild(pvSwitch);
 if (labelHtml) {
 var newLbl = document.createElement('label'); if (cb.id) newLbl.setAttribute('for', cb.id);
-newLbl.className = 'ml-1 cursor-pointer pl-2 rc-pv-switch-label'; newLbl.innerHTML = labelHtml; rowWrap.appendChild(newLbl);
+newLbl.className = 'ml-1 cursor-pointer pl-2 rc-pv-switch-label' + (isDisabled ? ' is-disabled' : ''); newLbl.innerHTML = labelHtml; rowWrap.appendChild(newLbl);
 }
 swLabel.remove();
 });
@@ -51,15 +52,19 @@ if (pvSwitch._pvSwitchBound || (pvSwitch.closest && pvSwitch.closest('#rcModernM
 pvSwitch._pvSwitchBound = true;
 var cb = pvSwitch.querySelector('input[type="checkbox"]'); if (!cb) return;
 function syncHiddenBoolInputs(checked) {
-var rawNm = String(cb.getAttribute('name') || cb.getAttribute('id') || ''), lbIdx = rawNm.indexOf('['), rbIdx = rawNm.lastIndexOf(']');
+var rawNm = String(cb.getAttribute('name') || '');
+if (!rawNm) return;
+var lbIdx = rawNm.indexOf('['), rbIdx = rawNm.lastIndexOf(']');
 var settingKey = (lbIdx > 0 && rbIdx > lbIdx) ? rawNm.substring(lbIdx + 1, rbIdx) : rawNm;
 if (!settingKey) return;
 var valStr = checked ? 'true' : 'false';
 document.querySelectorAll('input[type="hidden"][name="settings[' + settingKey + ']"], input[type="hidden"][name="' + settingKey + '"]').forEach(function(hid) { hid.value = valStr; hid.setAttribute('value', valStr); });
 }
 function syncSwitchState() {
-var checked = Boolean(cb.checked);
-pvSwitch.classList.toggle('p-highlight', checked); pvSwitch.setAttribute('data-p-highlight', checked ? 'true' : 'false'); cb.setAttribute('aria-checked', checked ? 'true' : 'false');
+var checked = Boolean(cb.checked), disabled = Boolean(cb.disabled);
+pvSwitch.classList.toggle('p-highlight', checked); pvSwitch.classList.toggle('p-disabled', disabled);
+pvSwitch.setAttribute('data-p-highlight', checked ? 'true' : 'false'); pvSwitch.setAttribute('data-p-disabled', disabled ? 'true' : 'false');
+cb.setAttribute('aria-checked', checked ? 'true' : 'false');
 syncHiddenBoolInputs(checked);
 }
 pvSwitch._pvSyncState = syncSwitchState;
@@ -68,13 +73,24 @@ cb.addEventListener('change', syncSwitchState); cb.addEventListener('click', fun
 };
 window.initHubitatPrimeDropdowns = function(rootEl) {
 var root = rootEl || document;
+document.querySelectorAll('body > .p-dropdown-panel').forEach(function(staleP) { if (!staleP._pvSelect || !staleP._pvSelect.isConnected) { try { staleP.remove(); } catch (eRm) {} } });
 if (!window._pvDropdownOutsideBound) {
 window._pvDropdownOutsideBound = true;
 document.addEventListener('click', function(e) {
 document.querySelectorAll('.p-dropdown.p-overlay-open').forEach(function(dd) {
 if (!dd.contains(e.target) && (!dd._pvPanel || !dd._pvPanel.contains(e.target))) { if (dd._pvClose) dd._pvClose(); }
 });
-});
+}, true);
+document.addEventListener('keydown', function(e) {
+var k = e && (e.key || e.code || '');
+if (k === 'Escape' || k === 'Esc' || (e && e.keyCode === 27)) {
+var openDds = document.querySelectorAll('.p-dropdown.p-overlay-open');
+if (openDds.length > 0) {
+e.preventDefault(); e.stopPropagation();
+openDds.forEach(function(dd) { if (dd._pvClose) dd._pvClose(); });
+}
+}
+}, true);
 window.addEventListener('resize', function() { document.querySelectorAll('.p-dropdown.p-overlay-open').forEach(function(dd) { if (dd._pvPosition) dd._pvPosition(); }); });
 window.addEventListener('scroll', function(e) {
 document.querySelectorAll('.p-dropdown.p-overlay-open').forEach(function(dd) {
@@ -86,7 +102,6 @@ if (dd._pvPosition) dd._pvPosition();
 root.querySelectorAll('select').forEach(function(sel) {
 if (sel.multiple) return;
 if (sel._pvDropdown) { if (sel._pvSync) sel._pvSync(); return; }
-document.querySelectorAll('body > .p-dropdown-panel').forEach(function( staleP ) { if (staleP._pvSelect && !staleP._pvSelect.isConnected) { try { staleP.remove(); } catch (eRm) {} } });
 var isCompact = Boolean(sel.closest('.rc-export-date-range') || sel.classList.contains('rc-pv-select-compact'));
 var dd = document.createElement('div');
 dd.className = 'p-dropdown p-component p-inputwrapper p-inputwrapper-filled border-round-3xl ' + (isCompact ? 'rc-pv-dropdown-compact' : 'w-full');
@@ -131,9 +146,10 @@ ul.appendChild(li);
 });
 }
 function positionPanel() {
-var rect = dd.getBoundingClientRect(); panel.style.minWidth = rect.width + 'px';
+var rect = dd.getBoundingClientRect(), minW = Math.max(rect.width, isCompact ? 148 : 160);
+panel.style.minWidth = minW + 'px';
 var spaceBelow = window.innerHeight - rect.bottom - 12, spaceAbove = rect.top - 12;
-panel.style.left = rect.left + 'px';
+panel.style.left = Math.min(rect.left, Math.max(8, window.innerWidth - minW - 12)) + 'px';
 if (spaceBelow < 180 && spaceAbove > spaceBelow) { panel.style.top = 'auto'; panel.style.bottom = (window.innerHeight - rect.top + 4) + 'px'; }
 else { panel.style.bottom = 'auto'; panel.style.top = (rect.bottom + 4) + 'px'; }
 }
@@ -178,11 +194,19 @@ var fd = new FormData(form);
 fd.forEach(function(val, key) { if (typeof val === 'string') bodyParams.append(key, val); });
 }
 bodyParams.set('id', targetId);
-bodyParams.set('formAction', 'update');
+var nextBtn = form ? form.querySelector('#btnNext, button[name="_action_next"], input[name="_action_next"]') : document.getElementById('btnNext');
+var updBtn = form ? form.querySelector('#Done, button[name="_action_update"], input[name="_action_update"]') : document.getElementById('Done');
+if (nextBtn && !updBtn) {
+bodyParams.delete('_action_update');
+bodyParams.set(nextBtn.getAttribute('name') || '_action_next', nextBtn.getAttribute('value') || 'Next');
+if (!bodyParams.get('formAction')) bodyParams.set('formAction', 'next');
+} else {
+if (!bodyParams.get('formAction')) bodyParams.set('formAction', 'update');
 if (!bodyParams.get('_action_update')) bodyParams.set('_action_update', 'Done');
+}
 fetch('/installedapp/update/json', {
 method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' }, body: bodyParams.toString()
-}).then(function(resp) { if (resp && resp.ok && (!resp.redirected || String(resp.url || '').indexOf('/login') === -1)) { try { localStorage.setItem(storageFlag, 'true'); sessionStorage.setItem(storageFlag, 'true'); } catch (eS) {} } }).catch(function() {});
+}).then(function(resp) { if (resp && resp.ok && (!resp.redirected || String(resp.url || '').indexOf('/login') === -1)) { try { localStorage.setItem(storageFlag, 'true'); sessionStorage.setItem(storageFlag, 'true'); } catch (eS) {} } }).catch(function(err) { if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Auto-commit failed:', err && err.message ? err.message : err); });
 } catch (eCommit) {}
 }, 150);
 };
@@ -190,7 +214,7 @@ window.bindRcHelpPopups = function() {
 if (window._rcHelpTriggersBound) return;
 window._rcHelpTriggersBound = true;
 document.documentElement.classList.add('rc-help-portal-ready');
-var portal = null, activeTrig = null, pinned = false, hideTimer = null, SEL = '.rc-help-trigger';
+var portal = null, activeTrig = null, pinned = false, hideTimer = null, SEL = '.rc-help-trigger, [data-hover-html]';
 function ensurePortal() {
 if (portal && portal.parentNode) return portal;
 portal = document.getElementById('rcGlobalHelpPortal');
@@ -205,6 +229,8 @@ return portal;
 }
 function getHtml(t) {
 if (!t) return null;
+var ah = t.getAttribute('data-hover-html');
+if (ah) return ah;
 var s = t.querySelector('.rc-help-popup');
 return s ? s.innerHTML : null;
 }
@@ -228,13 +254,14 @@ var h = getHtml(trig);
 if (!h) return;
 clearTimeout(hideTimer);
 var p = ensurePortal();
+if (!pinIt && activeTrig !== trig) pinned = false;
 if (activeTrig !== trig || p.style.display === 'none') p.innerHTML = h;
 if (activeTrig && activeTrig !== trig) activeTrig.classList.remove('rc-help-open');
 activeTrig = trig;
 if (pinIt) { pinned = true; trig.classList.add('rc-help-open'); }
 posPortal(trig);
 }
-function hideHelp() { clearTimeout(hideTimer); if (activeTrig) activeTrig.classList.remove('rc-help-open'); activeTrig = null; pinned = false; if (portal) portal.style.display = 'none'; }
+function hideHelp() { clearTimeout(hideTimer); if (activeTrig) activeTrig.classList.remove('rc-help-open'); activeTrig = null; pinned = false; if (portal) { portal.style.display = 'none'; portal.innerHTML = ''; } }
 window.hideRcHelpPortal = hideHelp;
 function schedHide() { if (pinned) return; clearTimeout(hideTimer); hideTimer = setTimeout(hideHelp, 130); }
 document.addEventListener('mouseover', function(e) { var t = e.target && e.target.closest ? e.target.closest(SEL) : null, inP = e.target && e.target.closest ? e.target.closest('#rcGlobalHelpPortal') : null; if (t) showHelp(t, false); else if (inP) clearTimeout(hideTimer); });
@@ -251,67 +278,71 @@ window.bindRcHelpPopups();""")
 
 String getSharedCssBlock() {
     return getCachedStaticString("sharedCssBlock") {
-        stripLibraryMarkers("""
-        :root, [data-theme="light"], [data-hubitat-theme="light"] { --bg-primary: var(--surface-card, #ffffff); --surface-overlay-fb: var(--surface-overlay, var(--surface-card, #ffffff)); --text-primary: var(--text-color, #212529); --text-secondary: var(--text-color-secondary, #6c757d); --border-color: var(--surface-border, #dee2e6); --th-sticky-bg: var(--surface-ground, #f8f9fa); --th-sticky-hover-bg: var(--surface-hover, #eef1f5); --th-sticky-sorted-bg: var(--highlight-bg, rgba(63, 81, 181, 0.1)); }
-        [data-theme="dark"], [data-hubitat-theme="dark"] { --bg-primary: var(--surface-card, #1e1e24); --surface-overlay-fb: var(--surface-overlay, var(--surface-card, #1e1e24)); --text-primary: var(--text-color, #dedede); --text-secondary: var(--text-color-secondary, #9ca3af); --border-color: var(--surface-border, #383842); --th-sticky-bg: var(--surface-ground, #18181d); --th-sticky-hover-bg: var(--surface-hover, #26262f); --th-sticky-sorted-bg: var(--highlight-bg, rgba(129, 140, 248, 0.16)); }
-        .mdl-card { min-height: unset !important; height: auto !important; background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; width: 100% !important; max-width: 100% !important; overflow: visible !important; }
-        .mdl-card__supporting-text, .mdl-grid:not(.rc-config-section-card) { padding: 0 !important; margin: 0 !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; overflow: visible !important; }
-        .page-content, .content, .mdl-layout__content { padding-top: 0 !important; margin-top: 0 !important; }
-        .mdl-cell, [class*="mdl-cell--"] { padding-left: 0 !important; padding-right: 0 !important; margin: 0 !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; overflow: visible !important; }
-        div[style*="pre-wrap"] { white-space: normal !important; }
-        .native-config-hidden, a[href*="configPage"]:not(#topGearConfigBtn):not(#openConfigPageBtn), button[name*="toConfigPage"], button[name*="configPage"]:not(#topGearConfigBtn):not(#openConfigPageBtn), input[name*="toConfigPage"], .mdl-cell:has(a[href*="configPage"]:not(#topGearConfigBtn):not(#openConfigPageBtn)):not(:has(#dataCollectionProxyCard)), .mdl-cell:has([name*="toConfigPage"]):not(:has(#dataCollectionProxyCard)) { display: none !important; visibility: hidden !important; height: 0 !important; margin: 0 !important; padding: 0 !important; }
+        getCriticalAntiFoucCss() + "\n" + stripLibraryMarkers('''
         a.p-button, a.p-button:hover, a.p-button:visited, .mdl-card a.p-button, .mdl-card a.p-button:hover, .mdl-card a.p-button:visited { text-decoration: none !important; }
-        html body .rc-hub-topbar a.p-button.p-button-text.home-page-icon-button, html body .rc-hub-topbar a.p-button.p-button-text.home-page-icon-button:hover, html body .rc-hub-topbar a.p-button.p-button-text.home-page-icon-button:focus, html body .rc-hub-topbar a.p-button.p-button-text.home-page-icon-button:active, html body .rc-hub-topbar a.p-button.p-button-text.home-page-icon-button:visited, html body .rc-hub-topbar a.p-button.p-button-text.home-page-icon-button .p-button-icon { color: var(--hubitat-control-text, var(--text-color, var(--text-primary, #363636))) !important; }
+        html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button:hover, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button:focus, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button:active, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button:visited, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button .p-button-icon { color: var(--hubitat-control-text, var(--text-color, var(--text-primary, #363636))) !important; text-decoration: none !important; }
+        #divAppUISettings #rcBackToParentLink { text-decoration: none !important; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+        #divAppUISettings #rcBackToParentLink > i, #divAppUISettings #rcBackToParentLink > span { pointer-events: none; }
         .p-inputtext, .p-dropdown-label, .p-dropdown-item, .p-button, .p-component { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 1rem; }
         input.p-inputtext { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; }
-        .p-dropdown { cursor: pointer; user-select: none; display: inline-flex; align-items: center; position: relative; }
-        .p-dropdown .p-dropdown-label { flex: 1 1 auto; width: 1%; padding-right: 0 !important; border: 0 none !important; background: transparent !important; outline: none !important; box-shadow: none !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-        .p-dropdown .p-dropdown-trigger { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 2.5rem; color: var(--text-secondary); }
+        #newSubAppNameInput { height: 2.75rem !important; min-height: 2.75rem !important; padding: 0.5rem 1rem !important; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; border-radius: 1.5rem !important; box-sizing: border-box !important; }
+        .p-dropdown { cursor: pointer; user-select: none; display: inline-flex !important; align-items: center !important; position: relative; margin: 0 !important; box-sizing: border-box !important; vertical-align: middle; }
+        .p-dropdown .p-dropdown-label { flex: 1 1 auto; width: 1%; display: block !important; align-self: center !important; height: auto !important; margin: 0 !important; padding-right: 0 !important; border: 0 none !important; background: transparent !important; outline: none !important; box-shadow: none !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; line-height: 1.25 !important; }
+        .p-dropdown .p-dropdown-trigger { display: flex !important; align-items: center !important; justify-content: center !important; align-self: stretch !important; flex-shrink: 0; width: 2.5rem; margin: 0 !important; color: var(--text-secondary); }
+        .p-dropdown.w-full { height: 2.75rem !important; min-height: 2.75rem !important; }
+        .p-dropdown.w-full .p-dropdown-label { padding: 0 0.25rem 0 1rem !important; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; }
         .p-dropdown-panel .p-dropdown-items { margin: 0 !important; padding: 0.25rem 0 !important; list-style-type: none !important; }
-        .p-dropdown-panel .p-dropdown-item { cursor: pointer; padding: 0.65rem 1rem; margin: 0; border: 0 none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .rc-pv-dropdown-compact { height: 2.2rem !important; min-height: 2.2rem !important; width: auto !important; min-width: 170px !important; max-width: 260px !important; flex-shrink: 0; }
-        .rc-pv-dropdown-compact .p-dropdown-label { width: auto !important; flex: 1 1 auto !important; padding: 0.35rem 0.2rem 0.35rem 0.85rem !important; font-size: 0.875rem !important; line-height: 1.3 !important; color: var(--text-color, var(--text-primary)) !important; }
+        .p-dropdown-panel .p-dropdown-item { cursor: pointer; padding: 0.625rem 1rem; margin: 0; border: 0 none; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .rc-pv-dropdown-compact { height: 2.4rem !important; min-height: 2.4rem !important; width: auto !important; min-width: 148px !important; max-width: 260px !important; flex-shrink: 0; align-items: center !important; }
+        .rc-pv-dropdown-compact .p-dropdown-label { width: auto !important; flex: 1 1 auto !important; height: auto !important; align-self: center !important; padding: 0 0.25rem 0 0.875rem !important; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; line-height: 1.25 !important; color: var(--text-color, var(--text-primary)) !important; }
         .rc-pv-dropdown-compact .p-dropdown-trigger { width: 2rem !important; }
-        .rc-live-datatable .p-datatable-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
-        .rc-live-datatable .p-datatable-thead > tr > th { padding: 0.62rem 0.85rem; text-align: left; font-weight: 600; color: var(--text-primary); background: var(--th-sticky-bg); border-bottom: 1px solid var(--surface-border, var(--border-color)); border-right: none; user-select: none; }
+        .rc-live-datatable .p-datatable-table { width: 100%; border-collapse: collapse; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 1rem; }
+        .rc-live-datatable .p-datatable-thead > tr > th { padding: 0.75rem 1rem; text-align: left; font-weight: 600; color: var(--text-primary); background: var(--th-sticky-bg); border-bottom: 1px solid var(--surface-border, var(--border-color)); border-right: none; user-select: none; }
         .rc-live-datatable .p-datatable-thead > tr > th.rc-th-right, .rc-live-datatable .p-datatable-tbody > tr > td.rc-td-right { text-align: right; }
         .rc-live-datatable .p-datatable-thead > tr > th.rc-th-right .rc-th-inner { justify-content: flex-end; }
         .rc-live-datatable .rc-sortable-th { cursor: pointer; transition: background-color 0.12s ease, color 0.12s ease; }
         .rc-live-datatable .rc-sortable-th:hover { background: var(--th-sticky-hover-bg) !important; }
         .rc-live-datatable .rc-sortable-th.is-sorted { background: var(--th-sticky-sorted-bg) !important; color: var(--highlight-text-color, var(--primary-color, var(--text-primary))) !important; }
-        .rc-live-datatable .rc-th-inner { display: inline-flex; align-items: center; gap: 0.4rem; }
-        .rc-live-datatable .p-datatable-tbody > tr > td { padding: 0.58rem 0.85rem; color: var(--text-primary); border-bottom: 1px solid var(--surface-border, var(--border-color)); border-right: none; vertical-align: middle; }
+        .rc-live-datatable .rc-th-inner { display: inline-flex; align-items: center; gap: 0.5rem; }
+        .rc-live-datatable .p-datatable-tbody > tr > td { padding: 0.75rem 1rem; color: var(--text-primary); border-bottom: 1px solid var(--surface-border, var(--border-color)); border-right: none; vertical-align: middle; }
         .rc-live-datatable .p-datatable-tbody > tr:hover { background: var(--surface-hover, rgba(128, 128, 128, 0.08)); }
         .p-inputswitch.p-inputswitch-fixed-width { flex-shrink: 0; }
         .p-inputswitch .p-inputswitch-input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; z-index: 2; margin: 0; padding: 0; cursor: pointer; }
-        .p-inputswitch.p-disabled { opacity: 0.55; pointer-events: none; }
+        .p-inputswitch.p-disabled { opacity: 0.5; pointer-events: none; cursor: not-allowed; }
         .rc-pv-switch-label { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 1rem; font-weight: 400; color: var(--text-primary); line-height: 1.4; }
         .rc-pv-switch-label.is-disabled { opacity: 0.6; cursor: not-allowed; }
-        .rc-help-trigger { position: relative; display: inline-flex; align-items: center; justify-content: center; color: var(--text-color-secondary, var(--text-secondary)); cursor: pointer; line-height: 1; outline: none; overflow: visible !important; margin-left: 0.35rem; transition: color 0.12s ease; }
+        .rc-help-trigger { position: relative; display: inline-flex; align-items: center; justify-content: center; color: var(--text-color-secondary, var(--text-secondary)); cursor: pointer; line-height: 1; outline: none; overflow: visible !important; margin-left: 0.375rem; transition: color 0.12s ease; }
         .rc-help-trigger:hover, .rc-help-trigger:focus-visible, .rc-help-trigger.rc-help-open { color: var(--primary-color, #3f51b5); }
         .rc-help-trigger.p-button { margin-left: 0; }
-        .rc-help-popup { visibility: hidden; opacity: 0; position: absolute; left: 0; bottom: calc(100% + 8px); width: 340px; max-width: calc(100vw - 24px); background-color: var(--surface-overlay-fb, var(--surface-card, #ffffff)); color: var(--text-color, var(--text-primary, #212529)); border: 1px solid var(--surface-border, var(--border-color, #dee2e6)); border-radius: var(--border-radius, 0.375rem); padding: 0.75rem 0.95rem; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 0.875rem; font-weight: 400; line-height: 1.45; box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.16); z-index: 99999; pointer-events: none; transition: opacity 0.15s ease, visibility 0.15s ease; white-space: normal; text-align: left; }
+        .rc-help-popup { visibility: hidden; opacity: 0; position: absolute; left: 0; bottom: calc(100% + 8px); width: 340px; max-width: calc(100vw - 24px); background-color: var(--surface-overlay-fb, var(--surface-card, #ffffff)); color: var(--text-color, var(--text-primary, #212529)); border: 1px solid var(--surface-border, var(--border-color, #dee2e6)); border-radius: var(--border-radius, 0.375rem); padding: 0.75rem 1rem; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 0.875rem; font-weight: 400; line-height: 1.45; box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.16); z-index: 99999; pointer-events: none; transition: opacity 0.15s ease, visibility 0.15s ease; white-space: normal; text-align: left; }
         .rc-topbar-help-popup { left: auto !important; right: 0 !important; bottom: auto !important; top: calc(100% + 8px) !important; width: 460px !important; max-width: calc(100vw - 24px) !important; }
         .rc-help-trigger:hover .rc-help-popup, .rc-help-trigger:focus .rc-help-popup, .rc-help-trigger.rc-help-open .rc-help-popup { visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; }
         html.rc-help-portal-ready .rc-help-popup { display: none !important; }
-        .rc-help-portal { position: fixed; z-index: 2147483000; background-color: var(--surface-overlay-fb, var(--surface-card, #ffffff)); color: var(--text-color, var(--text-primary, #212529)); border: 1px solid var(--surface-border, var(--border-color, #dee2e6)); border-radius: var(--border-radius, 0.375rem); padding: 0.75rem 0.95rem; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 0.875rem; font-weight: 400; line-height: 1.45; box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.16); display: none; text-align: left; white-space: normal; pointer-events: auto; max-height: calc(100vh - 24px); overflow-y: auto; }
+        .rc-help-portal { position: fixed; z-index: 2147483000; background-color: var(--surface-overlay-fb, var(--surface-card, #ffffff)); color: var(--text-color, var(--text-primary, #212529)); border: 1px solid var(--surface-border, var(--border-color, #dee2e6)); border-radius: var(--border-radius, 0.375rem); padding: 0.75rem 1rem; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 0.875rem; font-weight: 400; line-height: 1.45; box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.16); display: none; text-align: left; white-space: normal; pointer-events: auto; max-height: calc(100vh - 24px); overflow-y: auto; }
         [data-theme="dark"] .rc-help-portal, [data-hubitat-theme="dark"] .rc-help-portal, [data-theme="dark"] .rc-help-popup, [data-hubitat-theme="dark"] .rc-help-popup { box-shadow: 0 4px 18px 0 rgba(0, 0, 0, 0.42); }
-        .rc-help-portal code, .rc-help-popup code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8em; padding: 0.08rem 0.34rem; border-radius: var(--border-radius, 0.25rem); background: var(--surface-ground, rgba(128, 128, 128, 0.14)); border: 1px solid var(--surface-border, rgba(128, 128, 128, 0.22)); }
-        .mdl-cell:has(.rc-hub-topbar) { position: relative !important; z-index: 40; }
+        .rc-help-portal code, .rc-help-popup code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.75rem; padding: 0.125rem 0.375rem; border-radius: var(--border-radius, 0.25rem); background: var(--surface-ground, rgba(128, 128, 128, 0.14)); border: 1px solid var(--surface-border, rgba(128, 128, 128, 0.22)); }
+        .rc-hub-topbar, .rc-hub-topbar-actions, .rc-hub-topbar .home-page-icon-button, #topGearConfigBtn, .rc-topbar-help-trigger { position: relative !important; z-index: 500 !important; pointer-events: auto !important; }
+        .rc-hub-topbar .home-page-icon-button > .p-button-icon, .rc-hub-topbar .home-page-icon-button > .p-button-label { pointer-events: none; }
+        .reliability-center:has(.rc-hub-topbar), .mdl-cell:has(.rc-hub-topbar) { position: relative !important; z-index: 500 !important; }
         .mdl-cell:has(.rc-help-trigger:hover), .mdl-cell:has(.rc-help-trigger:focus-within), .mdl-cell:has(.rc-help-open), .p-card:has(.rc-help-trigger:hover), .p-card:has(.rc-help-open), details.hubitat-accordion:has(.rc-help-trigger:hover), details.hubitat-accordion:has(.rc-help-open) { position: relative !important; z-index: 99990 !important; }
         details.hubitat-accordion { overflow: visible; }
-        details.hubitat-accordion > summary { cursor: pointer; padding: 1.25rem; user-select: none; outline: none; display: flex; justify-content: space-between; align-items: center; list-style: none !important; font-size: 1.25rem; font-weight: 700; color: var(--text-primary); }
+        details.hubitat-accordion > summary { cursor: pointer; padding: 1.25rem; user-select: none; outline: none; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; list-style: none !important; font-size: 1.25rem; font-weight: 700; color: var(--text-primary); }
         details.hubitat-accordion > summary::-webkit-details-marker, details.hubitat-accordion > summary::marker { display: none !important; content: "" !important; }
         details.hubitat-accordion[open] > summary { padding-bottom: 0.75rem; }
         .rc-accordion-body { padding: 0 1.25rem 1.25rem 1.25rem; display: flex; flex-direction: column; gap: 0.75rem; width: 100%; box-sizing: border-box; }
-        .hubitat-summary-right { display: flex; align-items: center; gap: 0.75rem; margin-left: auto; }
+        .hubitat-summary-right { display: flex; align-items: center; gap: 0.75rem; margin-left: auto; flex-wrap: wrap; }
         .hubitat-accordion-icon { font-size: 0.875rem; color: var(--text-secondary); width: 1rem; text-align: center; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; transition: transform 0.18s ease; }
         details.hubitat-accordion[open] > summary > .hubitat-accordion-icon, details.hubitat-accordion[open] > summary > .hubitat-summary-right > .hubitat-accordion-icon { transform: rotate(180deg); }
         #subAppMgmtAccordion > .p-card-body { padding: 1.25rem !important; }
+        #subAppMgmtAccordion .p-card-title { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 1.25rem !important; font-weight: 700 !important; color: var(--text-primary); }
         .reliability-healthy-icon { background-color: color-mix(in srgb, var(--green-500, #22c55e) 15%, transparent); color: var(--green-700, #15803d); }
         [data-theme="dark"] .reliability-healthy-icon, [data-hubitat-theme="dark"] .reliability-healthy-icon { background-color: color-mix(in srgb, var(--green-400, #4ade80) 20%, transparent); color: var(--green-400, #4ade80); }
         .rc-modal-overlay { position: fixed; inset: 0; height: 100%; width: 100%; left: 0; top: 0; display: none; align-items: center; justify-content: center; z-index: 100000; pointer-events: auto; }
         .rc-modal-overlay.rc-modal-open { display: flex !important; }
+        .rc-sensor-mini-btn { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; padding: 0 1rem !important; height: 2.4rem !important; min-height: 2.4rem !important; white-space: nowrap !important; width: auto !important; min-width: 0 !important; }
+        .rc-meta-pill { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; gap: 0.375rem; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 0.875rem; font-weight: 500; padding: 0.25rem 0.75rem; border-radius: 999px; white-space: nowrap; line-height: 1.25; border: 1px solid var(--surface-border, var(--border-color)); background: var(--surface-ground, rgba(128, 128, 128, 0.08)); color: var(--text-color, var(--text-primary)); max-width: none; box-sizing: border-box; }
+        .rc-meta-pill i { font-size: 0.875rem; line-height: 1; display: inline-flex; align-items: center; opacity: 0.85; flex-shrink: 0; }
+        .rc-meta-pill span { line-height: 1.25; }
         .rc-app-enable-btn { border: 1.5px solid transparent; padding: 0; margin: 0; cursor: pointer; outline: none; transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.12s ease; }
         .rc-app-enable-btn.is-enabled { background-color: color-mix(in srgb, var(--green-500, #22c55e) 15%, transparent); color: var(--green-700, #15803d); border-color: color-mix(in srgb, var(--green-600, #16a34a) 32%, transparent); }
         .rc-app-enable-btn.is-enabled:hover:not(:disabled) { background-color: color-mix(in srgb, var(--green-500, #22c55e) 25%, transparent); border-color: color-mix(in srgb, var(--green-600, #16a34a) 58%, transparent); transform: scale(1.04); }
@@ -322,16 +353,14 @@ String getSharedCssBlock() {
         [data-theme="dark"] .rc-app-enable-btn.is-disabled, [data-hubitat-theme="dark"] .rc-app-enable-btn.is-disabled { background-color: color-mix(in srgb, var(--red-400, #f87171) 20%, transparent); color: var(--red-400, #f87171); border-color: color-mix(in srgb, var(--red-400, #f87171) 36%, transparent); }
         [data-theme="dark"] .rc-app-enable-btn.is-disabled:hover:not(:disabled), [data-hubitat-theme="dark"] .rc-app-enable-btn.is-disabled:hover:not(:disabled) { background-color: color-mix(in srgb, var(--red-400, #f87171) 30%, transparent); border-color: color-mix(in srgb, var(--red-400, #f87171) 65%, transparent); transform: scale(1.04); }
         .rc-app-enable-btn:disabled { opacity: 0.6; cursor: wait; }
-        @keyframes rcSpin { to { transform: rotate(360deg); } }
-        .rc-icon-spin { display: inline-block; animation: rcSpin 0.85s linear infinite; }
-        """)
+        ''')
     }
 }
 
 String getParentAppCssBlock() {
     return getCachedStaticString("parentAppCssBlock") {
         stripLibraryMarkers("""
-        .rc-export-date-range { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.65rem; }
+        .rc-export-date-range { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
         .rc-export-date-label { font-weight: 700; font-size: 0.875rem; color: var(--text-primary); padding-left: 0.25rem; }
         """)
     }
@@ -339,12 +368,12 @@ String getParentAppCssBlock() {
 
 String renderSubAppManagementAccordionHtml(Integer subAppCount = 0, Boolean viewsLoaded = true) {
     String totalText = (viewsLoaded == false) ? "Loading..." : "${subAppCount} total"
-    return """<div id="subAppMgmtAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3" data-pc-name="card" data-pc-section="root"><div class="p-card-body" data-pc-section="body"><div class="p-card-caption" data-pc-section="caption"><div class="p-card-title" data-pc-section="title"><div class="flex align-items-center justify-content-between gap-2"><span>Graph Management</span><div class="hubitat-summary-right"><span id="subAppTotalCount" class="text-sm text-500 font-normal">${totalText}</span></div></div></div></div><div class="p-card-content" data-pc-section="content"><div class="mb-3"><label class="font-bold pl-2 flex align-items-center mb-2"><span>Existing Graphs</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Manage your saved Graphs. Click a Graph to configure graphs, preview live data, or copy fullscreen and SVG URLs.</span></span></label><div id="subAppListContainer" class="flex flex-column gap-2 w-full"></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-plus text-xl"></i></div><div class="flex-1 min-w-0"><label for="newSubAppNameInput" class="font-bold pl-2 flex align-items-center mb-1"><span>Create New Graph</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Enter a name for the new Graph (or leave blank to auto-name), then click Save or Save and Open Graph.</span></span></label><input type="text" id="newSubAppNameInput" class="p-inputtext p-component w-full border-round-3xl" placeholder="Enter Graph name..." aria-label="Enter Graph name..." data-pc-name="inputtext" data-pc-section="root"></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button type="button" id="saveNewSubAppBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-plus"></span><span class="p-button-label">Save</span></button><button type="button" id="saveAndOpenNewSubAppBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-arrow-up-right-from-square"></span><span class="p-button-label">Save and Open Graph</span></button></div></div></div></div></div>"""
+    return """<div id="subAppMgmtAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3" data-pc-name="card" data-pc-section="root"><div class="p-card-body" data-pc-section="body"><div class="p-card-caption" data-pc-section="caption"><div class="p-card-title" data-pc-section="title"><div class="flex align-items-center justify-content-between gap-2"><span>Graph Management</span><div class="hubitat-summary-right"><span id="subAppTotalCount" class="text-sm text-500 font-normal">${totalText}</span></div></div></div></div><div class="p-card-content" data-pc-section="content"><div class="mb-3"><label class="font-bold pl-2 flex align-items-center mb-2"><span>Existing Graphs</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Manage your saved Graphs. Click a Graph to configure graphs, preview live data, or copy fullscreen and SVG URLs.</span></span></label><div id="subAppListContainer" class="flex flex-column gap-2 w-full"></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-plus text-xl"></i></div><div class="flex-1 min-w-0"><label for="newSubAppNameInput" class="font-bold pl-2 flex align-items-center mb-1"><span>Create New Graph</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Enter a name for the new Graph (or leave blank to auto-name), then click Save or Save and Open Graph.</span></span></label><input type="text" id="newSubAppNameInput" class="p-inputtext p-component w-full border-round-3xl" placeholder="Enter Graph name..." aria-label="Enter Graph name..." data-pc-name="inputtext" data-pc-section="root"></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button type="button" id="saveNewSubAppBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-floppy-disk"></span><span class="p-button-label">Save</span></button><button type="button" id="saveAndOpenNewSubAppBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-arrow-up-right-from-square"></span><span class="p-button-label">Save and Open Graph</span></button></div></div></div></div></div>"""
 }
 
 String getStaticBottomAccordionsAndModalHtml() {
     return getCachedStaticString("staticBottomAccordionsAndModalHtml") {
-        """<details id="advancedAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Live Values</span></div><div class="hubitat-summary-right"><span class="text-sm text-500 font-normal">Last Read: <span id="lastReadVal">--</span></span><span id="accordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div></summary><div class="rc-accordion-body"><div id="advancedContent"></div></div></details><details id="mgmtAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>File Management</span></div><span id="mgmtAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body flex flex-column gap-3"><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-download text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Export Metric Data</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Download recorded metric data points and event annotations.</p><div id="exportDateRangeGroup" class="rc-export-date-range" style="display:none;"><span class="rc-export-date-label">From</span><select id="exportDateFrom" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select><span class="rc-export-date-label">To</span><select id="exportDateTo" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select></div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="exportJsonBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-file-code"></span><span class="p-button-label">Export to JSON</span></button><button id="exportCsvBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-file-csv"></span><span class="p-button-label">Export to CSV</span></button></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-upload text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Import Metric Data</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Upload external JSON or CSV metrics files. Note: If duplicate entries exist, existing entries on Hubitat will be overwritten with the entries from the imported file.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="importJsonBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-file-code"></span><span class="p-button-label">Import from JSON</span></button><button id="importCsvBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-file-csv"></span><span class="p-button-label">Import from CSV</span></button><input type="file" id="importJsonFileInput" accept=".json" style="display:none;"><input type="file" id="importCsvFileInput" accept=".csv" style="display:none;"></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-clock-rotate-left text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Import Events Retroactively</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Scan Hubitat's Location Event history and local backup records to backfill missing event annotations into your existing daily metric files.<br><strong>Imported events:</strong> Hub reboots, firmware updates, cloud backups &amp; failures, local backups, mode changes, and Zigbee radio on/off events.<br><strong>Not imported:</strong> Wi-Fi on/off, Ethernet on/off, Z-Wave on/off, and Matter on/off (Hubitat does not store historical timestamps for these).</p><div id="importRetroEventsError" class="text-sm mt-2 font-semibold" style="display:none; color: var(--red-500, #dc3545);"></div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="importRetroEventsBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span id="importRetroEventsBtnIcon" class="p-button-icon p-button-icon-left fa-regular fa-clock-rotate-left"></span><span id="importRetroEventsBtnLabel" class="p-button-label">Import events retroactively</span></button></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem reliability-healthy-icon"><i class="fa-regular fa-folder-open text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Hubitat File Manager</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Browse and manage stored metric files.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><a href="/hub/fileManager" target="_blank" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 no-underline"><span class="p-button-icon p-button-icon-left fa-regular fa-folder-open"></span><span class="p-button-label">View File Manager</span></a></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-danger"><i class="fa-regular fa-triangle-exclamation text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Reset Storage</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Permanently delete all historical metric files and reset active log caches.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="clearDataBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded p-button-danger px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Clear All Data</span></button></div></div></div></details><div id="rcConfirmModal" class="p-dialog-mask p-component-overlay p-component-overlay-enter rc-modal-overlay" data-pc-section="mask" style="display:none;"><div class="p-dialog p-component p-confirm-dialog hubitat-confirm-dialog" role="alertdialog" aria-labelledby="rcConfirmModalTitleText" aria-modal="true" data-pc-name="dialog" data-pc-section="root" style="display: flex; flex-direction: column; pointer-events: auto;" data-pd-focustrap="true"><span class="p-hidden-accessible p-hidden-focusable" tabindex="0" role="presentation" aria-hidden="true" data-p-hidden-accessible="true" data-p-hidden-focusable="true" data-pc-section="firstfocusableelement"></span><div class="p-dialog-header" data-pc-section="header"><span id="rcConfirmModalTitleText" class="p-dialog-title" data-pc-section="title">Confirmation</span><div class="p-dialog-header-icons" data-pc-section="icons"><button id="rcConfirmModalCloseBtn" class="p-dialog-header-icon p-dialog-header-close p-link" aria-label="Close" type="button" data-pc-section="closebutton" data-pc-group-section="headericon" data-pd-ripple="true"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" class="p-icon p-dialog-header-close-icon" aria-hidden="true" data-pc-section="closebuttonicon"><path d="M8.01186 7.00933L12.27 2.75116C12.341 2.68501 12.398 2.60524 12.4375 2.51661C12.4769 2.42798 12.4982 2.3323 12.4999 2.23529C12.5016 2.13827 12.4838 2.0419 12.4474 1.95194C12.4111 1.86197 12.357 1.78024 12.2884 1.71163C12.2198 1.64302 12.138 1.58893 12.0481 1.55259C11.9581 1.51625 11.8617 1.4984 11.7647 1.50011C11.6677 1.50182 11.572 1.52306 11.4834 1.56255C11.3948 1.60204 11.315 1.65898 11.2488 1.72997L6.99067 5.98814L2.7325 1.72997C2.59553 1.60234 2.41437 1.53286 2.22718 1.53616C2.03999 1.53946 1.8614 1.61529 1.72901 1.74767C1.59663 1.88006 1.5208 2.05865 1.5175 2.24584C1.5142 2.43303 1.58368 2.61419 1.71131 2.75116L5.96948 7.00933L1.71131 11.2675C1.576 11.403 1.5 11.5866 1.5 11.7781C1.5 11.9696 1.576 12.1532 1.71131 12.2887C1.84679 12.424 2.03043 12.5 2.2219 12.5C2.41338 12.5 2.59702 12.424 2.7325 12.2887L6.99067 8.03052L11.2488 12.2887C11.3843 12.424 11.568 12.5 11.7594 12.5C11.9509 12.5 12.1346 12.424 12.27 12.2887C12.4053 12.1532 12.4813 11.9696 12.4813 11.7781C12.4813 11.5866 12.4053 11.403 12.27 11.2675L8.01186 7.00933Z" fill="currentColor"></path></svg><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button></div></div><div class="p-dialog-content" data-pc-section="content"><span id="rcConfirmModalIcon" class="fa-regular fa-triangle-exclamation p-confirm-dialog-icon"></span><span id="rcConfirmModalBody" class="p-confirm-dialog-message">Are you sure?</span></div><div class="p-dialog-footer" data-pc-section="footer"><button id="rcConfirmModalCancelBtn" class="p-button p-component p-confirm-dialog-reject p-button-primary" type="button" aria-label="No" autofocus="" data-pc-name="rejectbutton" data-pc-extend="button" data-pc-section="root" data-pd-ripple="true"><span class="p-button-label" data-pc-section="label">No</span><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button><button id="rcConfirmModalConfirmBtn" class="p-button p-component p-confirm-dialog-accept p-button-text" type="button" aria-label="Yes" data-pc-name="acceptbutton" data-pc-extend="button" data-pc-section="root" data-pd-ripple="true"><span id="rcConfirmModalConfirmText" class="p-button-label" data-pc-section="label">Yes</span><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button></div><span class="p-hidden-accessible p-hidden-focusable" tabindex="0" role="presentation" aria-hidden="true" data-p-hidden-accessible="true" data-p-hidden-focusable="true" data-pc-section="lastfocusableelement"></span></div></div>"""
+        """<details id="advancedAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Live Values</span></div><div class="hubitat-summary-right"><span class="text-sm text-500 font-normal">Last Read: <span id="lastReadVal">--</span></span><span id="accordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div></summary><div class="rc-accordion-body"><div id="advancedContent"></div></div></details><details id="mgmtAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>File Management</span></div><span id="mgmtAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body flex flex-column gap-3"><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-download text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Export Metric Data</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Download recorded metric data points and event annotations.</p><div id="exportDateRangeGroup" class="rc-export-date-range" style="display:none;"><span class="rc-export-date-label">From</span><select id="exportDateFrom" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select><span class="rc-export-date-label">To</span><select id="exportDateTo" class="p-inputtext p-component border-round-3xl" data-pc-name="inputtext" data-pc-section="root"></select></div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="exportJsonBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-file-code"></span><span class="p-button-label">Export to JSON</span></button><button id="exportCsvBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-file-csv"></span><span class="p-button-label">Export to CSV</span></button></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-upload text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Import Metric Data</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Upload external JSON or CSV metrics files. Note: If duplicate entries exist, existing entries on Hubitat will be overwritten with the entries from the imported file.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="importJsonBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-file-code"></span><span class="p-button-label">Import from JSON</span></button><button id="importCsvBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-file-csv"></span><span class="p-button-label">Import from CSV</span></button><input type="file" id="importJsonFileInput" accept=".json" style="display:none;"><input type="file" id="importCsvFileInput" accept=".csv" style="display:none;"></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info"><i class="fa-regular fa-clock-rotate-left text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Import Events Retroactively</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Scan Hubitat's Location Event history and local backup records to backfill missing event annotations into your existing daily metric files.<br><strong>Imported events:</strong> Hub reboots, firmware updates, cloud backups &amp; failures, local backups, mode changes, and Zigbee radio on/off events.<br><strong>Not imported:</strong> Wi-Fi on/off, Ethernet on/off, Z-Wave on/off, and Matter on/off (Hubitat does not store historical timestamps for these).</p><div id="importRetroEventsError" class="text-sm mt-2 font-semibold" style="display:none; color: var(--red-500, #dc3545);"></div></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="importRetroEventsBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span id="importRetroEventsBtnIcon" class="p-button-icon p-button-icon-left fa-regular fa-clock-rotate-left"></span><span id="importRetroEventsBtnLabel" class="p-button-label">Import events retroactively</span></button></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem reliability-healthy-icon"><i class="fa-regular fa-folder-tree text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Hubitat File Manager</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Browse and manage stored metric files.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><a href="/hub/fileManager" target="_blank" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 no-underline"><span class="p-button-icon p-button-icon-left fa-regular fa-folder-tree"></span><span class="p-button-label">View File Manager</span></a></div></div><div class="surface-card border-1 surface-border border-round-lg p-3 flex flex-column lg:flex-row align-items-stretch lg:align-items-center justify-content-between gap-3"><div class="flex align-items-start gap-3 flex-1 min-w-0"><div class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-danger"><i class="fa-regular fa-triangle-exclamation text-xl"></i></div><div class="flex-1 min-w-0"><div class="font-semibold text-900 text-base">Reset Storage</div><p class="text-sm text-600 m-0 mt-1 line-height-3">Permanently delete all historical metric files and reset active log caches.</p></div></div><div class="flex flex-wrap align-items-center gap-2 flex-shrink-0"><button id="clearDataBtn" type="button" class="p-button p-component reliability-action-button p-button-rounded p-button-danger px-3 white-space-nowrap flex-shrink-0" style="display:none;"><span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Clear All Data</span></button></div></div></div></details><div id="rcConfirmModal" class="p-dialog-mask p-component-overlay p-component-overlay-enter rc-modal-overlay" data-pc-section="mask" style="display:none;"><div class="p-dialog p-component p-confirm-dialog hubitat-confirm-dialog" role="alertdialog" aria-labelledby="rcConfirmModalTitleText" aria-modal="true" data-pc-name="dialog" data-pc-section="root" style="display: flex; flex-direction: column; pointer-events: auto;" data-pd-focustrap="true"><span class="p-hidden-accessible p-hidden-focusable" tabindex="0" role="presentation" aria-hidden="true" data-p-hidden-accessible="true" data-p-hidden-focusable="true" data-pc-section="firstfocusableelement"></span><div class="p-dialog-header" data-pc-section="header"><span id="rcConfirmModalTitleText" class="p-dialog-title" data-pc-section="title">Confirmation</span><div class="p-dialog-header-icons" data-pc-section="icons"><button id="rcConfirmModalCloseBtn" class="p-dialog-header-icon p-dialog-header-close p-link" aria-label="Close" type="button" data-pc-section="closebutton" data-pc-group-section="headericon" data-pd-ripple="true"><i class="fa-regular fa-xmark" aria-hidden="true"></i><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button></div></div><div class="p-dialog-content" data-pc-section="content"><span id="rcConfirmModalIcon" class="fa-regular fa-triangle-exclamation p-confirm-dialog-icon"></span><span id="rcConfirmModalBody" class="p-confirm-dialog-message">Are you sure?</span></div><div class="p-dialog-footer" data-pc-section="footer"><button id="rcConfirmModalCancelBtn" class="p-button p-component p-confirm-dialog-reject p-button-primary" type="button" aria-label="No" autofocus="" data-pc-name="rejectbutton" data-pc-extend="button" data-pc-section="root" data-pd-ripple="true"><span class="p-button-label" data-pc-section="label">No</span><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button><button id="rcConfirmModalConfirmBtn" class="p-button p-component p-confirm-dialog-accept p-button-text" type="button" aria-label="Yes" data-pc-name="acceptbutton" data-pc-extend="button" data-pc-section="root" data-pd-ripple="true"><span id="rcConfirmModalConfirmText" class="p-button-label" data-pc-section="label">Yes</span><span role="presentation" aria-hidden="true" data-p-ink="true" data-p-ink-active="false" class="p-ink" data-pc-name="ripple" data-pc-section="root"></span></button></div><span class="p-hidden-accessible p-hidden-focusable" tabindex="0" role="presentation" aria-hidden="true" data-p-hidden-accessible="true" data-p-hidden-focusable="true" data-pc-section="lastfocusableelement"></span></div></div>"""
     }
 }
 
@@ -370,6 +399,31 @@ String getParentDashboardBundleJs() {
             liveSortAsc: true,
             init: function() {
                 var self = this;
+                if (window._rcMetricParentSpaCleanup) window._rcMetricParentSpaCleanup();
+                var oldBack = document.getElementById('rcBackToParentWrap');
+                if (oldBack) { try { oldBack.remove(); } catch (eBk) {} }
+                var parentCleanedUp = false, parentUnmountObs = null;
+                window._rcMetricParentSpaCleanup = function() {
+                    if (parentCleanedUp) return;
+                    parentCleanedUp = true;
+                    if (parentUnmountObs) { try { parentUnmountObs.disconnect(); } catch (eUo) {} parentUnmountObs = null; }
+                    if (window._rcMetricPollingTimer) { clearInterval(window._rcMetricPollingTimer); window._rcMetricPollingTimer = null; }
+                    if (window._rcMetricVisibilityHandler) { document.removeEventListener('visibilitychange', window._rcMetricVisibilityHandler); window._rcMetricVisibilityHandler = null; }
+                    ['_rcMetricThemeCleanup', '_rcMetricSubAppMgmtCleanup'].forEach(function(fnKey) {
+                        if (window[fnKey]) { try { window[fnKey](); } catch (eFn) {} window[fnKey] = null; }
+                    });
+                    document.querySelectorAll('body > .p-dropdown-panel').forEach(function(staleP) {
+                        if (!staleP._pvSelect || !staleP._pvSelect.isConnected) { try { staleP.remove(); } catch (eP) {} }
+                    });
+                };
+                if (typeof MutationObserver !== 'undefined' && document.body) {
+                    parentUnmountObs = new MutationObserver(function() {
+                        if (!document.getElementById('dataCollectionProxyCard')) {
+                            if (window._rcMetricParentSpaCleanup) window._rcMetricParentSpaCleanup();
+                        }
+                    });
+                    parentUnmountObs.observe(document.body, { childList: true, subtree: true });
+                }
                 var liveAccEl = document.getElementById('advancedAccordion');
                 if (liveAccEl) liveAccEl.open = false;
                 var mgmtAccEl = document.getElementById('mgmtAccordion');
@@ -441,7 +495,7 @@ String renderBottomAccordionsHtml(Map<String, String> metricOptions, List<String
     List<String> pendingLines = getBufferedLinesForToday()
     Integer dataRev = getDataRevision()
 
-    String bootJson = groovy.json.JsonOutput.toJson([
+    String bootJson = safeInlineJson([
         appId                     : appIdStr,
         parentId                  : appIdStr,
         hubTimeZone               : tzId,
@@ -470,7 +524,7 @@ String renderBottomAccordionsHtml(Map<String, String> metricOptions, List<String
         viewsLoaded               : initialViewsLoaded,
         pendingLines              : pendingLines,
         collectionDisabled        : collectionDisabled
-    ]).replaceAll("(?i)</script", "<\\\\/script")
+    ])
 
     StringBuilder sb = new StringBuilder(8192)
     sb.append(renderSubAppManagementAccordionHtml(savedViews ? savedViews.size() : 0, initialViewsLoaded))
@@ -494,7 +548,7 @@ String getSharedDataAndLiveJs() {
     String modeCacheSuffix = modeEntries.keySet().join("_")
     return getCachedStaticString("sharedDataAndLiveJs_${modeCacheSuffix}") {
         String modeCatalogLines = modeEntries.collect { String k, Map v ->
-            String safeLblJson = groovy.json.JsonOutput.toJson(UNSAFE_LABEL_CHARS_PATTERN.matcher(v.label.toString()).replaceAll("")).replace("</script>", "<\\/script>")
+            String safeLblJson = safeInlineJson(UNSAFE_LABEL_CHARS_PATTERN.matcher(v.label.toString()).replaceAll(""))
             "${k}: { label: ${safeLblJson}, color: '${v.color}', icon: '${v.icon}' }"
         }.join(",\n")
         String modeCatalogSuffix = modeCatalogLines ? ",\n${modeCatalogLines}" : ""
@@ -658,6 +712,11 @@ applyThemeAttribute: function(themePref) {
 var resolved = (themePref === 'dark' || themePref === 'light') ? themePref : (this.detectHubitatTheme ? this.detectHubitatTheme() : ((window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'));
 if (document.documentElement.getAttribute('data-theme') !== resolved) document.documentElement.setAttribute('data-theme', resolved);
 if ((themePref === 'dark' || themePref === 'light') && document.documentElement.getAttribute('data-hubitat-theme') !== resolved) document.documentElement.setAttribute('data-hubitat-theme', resolved);
+var thLink = document.getElementById('rcUi2ThemeCssLink');
+if (thLink) {
+var wantHref = '/ui2/themes/' + (resolved === 'dark' ? 'mdc-dark-indigo' : 'mdc-light-indigo') + '/theme.css';
+if (thLink.getAttribute('href') !== wantHref) thLink.setAttribute('href', wantHref);
+}
 return resolved;
 },
 setupAccordionToggles: function(accList) {
@@ -673,15 +732,25 @@ if (!txt) return false;
 var s = String(txt).trim().slice(0, 120).toLowerCase();
 return s.indexOf('<!doctype') !== -1 || s.indexOf('<html') !== -1 || s.indexOf('<head') !== -1 || s.indexOf('<body') !== -1;
 },
+pruneRamDateCaches: function(appNs, keepRevPrefix) {
+if (!appNs || !keepRevPrefix || window._rcMetricLastPrunedRev === keepRevPrefix) return;
+window._rcMetricLastPrunedRev = keepRevPrefix;
+[window._rcMetricDateRawCache, window._rcMetricDateFileCache, window._rcMetricTodaySnapCache].forEach(function(store) {
+if (!store) return;
+Object.keys(store).forEach(function(k) {
+if (k.indexOf(appNs) === 0 && k.indexOf(keepRevPrefix) !== 0) delete store[k];
+});
+});
+},
 fetchDateMetricText: async function(d, bustCache) {
 var self = this, gzName = 'rc_hub_metrics_' + d + '.json.gz', rawName = 'rc_hub_metrics_' + d + '.json';
 var hasGz = self.fileList && (self.fileList.indexOf(gzName) !== -1);
 var hasRaw = self.fileList && (self.fileList.indexOf(rawName) !== -1);
 if (!hasGz && !hasRaw && !self.apiFilePath) return '';
-if (window._rcUseApiFileFallback === undefined) {
-try { window._rcUseApiFileFallback = (sessionStorage.getItem('rc_use_api_file_fallback') === '1'); } catch (eSs) { window._rcUseApiFileFallback = false; }
+if (window._rcMetricUseApiFileFallback === undefined) {
+try { window._rcMetricUseApiFileFallback = (sessionStorage.getItem('rc_metric_use_api_file_fallback') === '1'); } catch (eSs) { window._rcMetricUseApiFileFallback = false; }
 }
-if (!window._rcUseApiFileFallback && (hasGz || hasRaw)) {
+if (!window._rcMetricUseApiFileFallback && (hasGz || hasRaw)) {
 var url = hasGz ? ('/local/' + gzName) : ('/local/' + rawName);
 var fetchUrl = bustCache ? (url + '?t=' + Date.now()) : (url + '?rev=' + encodeURIComponent(self.dataRevision || 1));
 try {
@@ -691,11 +760,11 @@ if (resp.ok && !resp.redirected && cType.indexOf('text/html') === -1) {
 var text = url.endsWith('.gz') ? await new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).text() : await resp.text();
 if (text && !self.isHtmlResponseText(text)) return text;
 }
-window._rcUseApiFileFallback = true;
-try { sessionStorage.setItem('rc_use_api_file_fallback', '1'); } catch (eS1) {}
+window._rcMetricUseApiFileFallback = true;
+try { sessionStorage.setItem('rc_metric_use_api_file_fallback', '1'); } catch (eS1) {}
 } catch (eLocal) {
-window._rcUseApiFileFallback = true;
-try { sessionStorage.setItem('rc_use_api_file_fallback', '1'); } catch (eS2) {}
+window._rcMetricUseApiFileFallback = true;
+try { sessionStorage.setItem('rc_metric_use_api_file_fallback', '1'); } catch (eS2) {}
 }
 }
 if (self.apiFilePath) {
@@ -707,7 +776,9 @@ if (apiResp.ok && !apiResp.redirected) {
 var apiText = await apiResp.text();
 if (apiText && !self.isHtmlResponseText(apiText)) return apiText;
 }
-} catch (eApi) {}
+} catch (eApi) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Failed fetching metric file for ' + d + ':', eApi && eApi.message ? eApi.message : eApi);
+}
 }
 return '';
 },
@@ -729,53 +800,55 @@ var payload = JSON.parse(rawTxt);
 if (!payload || !payload.success || !payload.files || typeof payload.files !== 'object') return false;
 if (payload.rev) self.dataRevision = payload.rev;
 var appNs = 'met_' + String(self.parentId || self.appId || '0') + '_r', revPrefix = appNs + String(self.dataRevision || 1) + '_', pk = self.getAllowedParseKeys(), fCachePrefix = revPrefix + granTag + pk.sig + '_', rawPrefix = revPrefix + granTag;
-window._rcDateRawCache = window._rcDateRawCache || {};
-window._rcDateFileCache = window._rcDateFileCache || {};
-window._rcTodaySnapCache = window._rcTodaySnapCache || {};
+window._rcMetricDateRawCache = window._rcMetricDateRawCache || {};
+window._rcMetricDateFileCache = window._rcMetricDateFileCache || {};
+window._rcMetricTodaySnapCache = window._rcMetricTodaySnapCache || {};
+self.pruneRamDateCaches(appNs, revPrefix);
 for (var i = 0; i < datesArr.length; i++) {
 var d = datesArr[i];
 var fTxt = typeof payload.files[d] === 'string' ? payload.files[d] : '';
 if (todayStr && d === todayStr) {
 var tRawKey = revPrefix + 'today_' + d, tPtsKey = revPrefix + pk.sig + '_today_' + d;
-if (payload.todayDelta === true && window._rcTodaySnapCache[tPtsKey]) {
+if (payload.todayDelta === true && window._rcMetricTodaySnapCache[tPtsKey]) {
 var deltaPts = fTxt ? self.parseMetricContent(fTxt) : [];
-var mergedPts = window._rcTodaySnapCache[tPtsKey].slice();
+var mergedPts = window._rcMetricTodaySnapCache[tPtsKey].slice();
 for (var di = 0; di < deltaPts.length; di++) {
 var dp = deltaPts[di];
 if (dp && dp.epoch > (opts.todaySinceEpoch || 0)) mergedPts.push(dp);
 }
-var prevRaw = window._rcDateRawCache[tRawKey] || '';
+var prevRaw = window._rcMetricDateRawCache[tRawKey] || '';
 var nextRaw = fTxt ? (prevRaw ? (prevRaw.replace(/\\n+\$/, '') + '\\n' + fTxt) : fTxt) : prevRaw;
-window._rcDateRawCache[tRawKey] = nextRaw;
-window._rcTodaySnapCache[tPtsKey] = mergedPts;
+window._rcMetricDateRawCache[tRawKey] = nextRaw;
+window._rcMetricTodaySnapCache[tPtsKey] = mergedPts;
 if (rawOutMap && nextRaw) rawOutMap[tRawKey] = nextRaw;
 } else {
 var fullTodayPts = fTxt ? self.parseMetricContent(fTxt) : [];
-window._rcDateRawCache[tRawKey] = fTxt;
-window._rcTodaySnapCache[tPtsKey] = fullTodayPts;
+window._rcMetricDateRawCache[tRawKey] = fTxt;
+window._rcMetricTodaySnapCache[tPtsKey] = fullTodayPts;
 if (rawOutMap && fTxt) rawOutMap[tRawKey] = fTxt;
 }
 } else {
-window._rcDateRawCache[rawPrefix + d] = fTxt;
-window._rcDateFileCache[fCachePrefix + d] = fTxt ? self.parseMetricContent(fTxt) : [];
+window._rcMetricDateRawCache[rawPrefix + d] = fTxt;
+window._rcMetricDateFileCache[fCachePrefix + d] = fTxt ? self.parseMetricContent(fTxt) : [];
 if (rawOutMap) rawOutMap[rawPrefix + d] = fTxt;
 }
 }
 return true;
 } catch (eBatch) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Batch metric fetch failed:', eBatch && eBatch.message ? eBatch.message : eBatch);
 return false;
 }
 },
 _idbOpen: function() {
-if (window._rcGraphIdbPromise !== undefined) return window._rcGraphIdbPromise;
+if (window._rcMetricGraphIdbPromise !== undefined) return window._rcMetricGraphIdbPromise;
 if (typeof indexedDB === 'undefined' || !indexedDB) {
-window._rcGraphIdbPromise = Promise.resolve(null);
-return window._rcGraphIdbPromise;
+window._rcMetricGraphIdbPromise = Promise.resolve(null);
+return window._rcMetricGraphIdbPromise;
 }
-window._rcGraphIdbPromise = new Promise(function(resolve) {
+window._rcMetricGraphIdbPromise = new Promise(function(resolve) {
 var settled = false, timer = setTimeout(function() { if (!settled) { settled = true; resolve(null); } }, 450);
 try {
-var req = indexedDB.open('rc_graph_day_cache_v1', 1);
+var req = indexedDB.open('rc_metric_graph_day_cache_v1', 1);
 req.onupgradeneeded = function(ev) {
 try { var db = ev.target.result; if (!db.objectStoreNames.contains('days')) db.createObjectStore('days'); } catch (eU) {}
 };
@@ -784,7 +857,7 @@ req.onerror = function() { if (!settled) { settled = true; clearTimeout(timer); 
 req.onblocked = function() { if (!settled) { settled = true; clearTimeout(timer); resolve(null); } };
 } catch (eO) { if (!settled) { settled = true; clearTimeout(timer); resolve(null); } }
 });
-return window._rcGraphIdbPromise;
+return window._rcMetricGraphIdbPromise;
 },
 _idbGetMany: async function(keys) {
 if (!keys || keys.length === 0) return {};
@@ -814,8 +887,8 @@ if (!db) return;
 try {
 var tx = db.transaction('days', 'readwrite'), st = tx.objectStore('days');
 for (var i = 0; i < ks.length; i++) st.put(entries[ks[i]], ks[i]);
-if (appPrefix && keepPrefix && !window['_rcIdbPruned_' + keepPrefix] && typeof IDBKeyRange !== 'undefined') {
-window['_rcIdbPruned_' + keepPrefix] = true;
+if (appPrefix && keepPrefix && !window['_rcMetricIdbPruned_' + keepPrefix] && typeof IDBKeyRange !== 'undefined') {
+window['_rcMetricIdbPruned_' + keepPrefix] = true;
 var rng = IDBKeyRange.bound(appPrefix, appPrefix + String.fromCharCode(65535)), curReq = st.openCursor(rng);
 curReq.onsuccess = function(ev) {
 var cur = ev.target.result;
@@ -856,6 +929,10 @@ if (self.collectionDisabled) return;
 var liveAcc = document.getElementById('advancedAccordion');
 var isLiveAccOpen = Boolean(liveAcc && liveAcc.open);
 if (self.isParentMainPage && !isLiveAccOpen) return;
+if (!self.isParentMainPage && !self.isStandaloneEndpoint) {
+var prevAcc = document.getElementById('previewAccordion');
+if (!prevAcc || !prevAcc.open) return;
+}
 if (self.apiLivePath) {
 try {
 var sep = self.apiLivePath.indexOf('?') !== -1 ? '&' : '?';
@@ -869,7 +946,9 @@ if (!self.isParentMainPage && self.onLivePointPolled) await self.onLivePointPoll
 return;
 }
 }
-} catch (eApiLive) {}
+} catch (eApiLive) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Live metric poll failed:', eApiLive && eApiLive.message ? eApiLive.message : eApiLive);
+}
 }
 try {
 var resp = await fetch('/hub/advanced/freeOSMemoryLast?t=' + Date.now(), { credentials: 'same-origin' });
@@ -891,7 +970,9 @@ if (!self.isParentMainPage && self.onLivePointPolled) await self.onLivePointPoll
 }
 }
 }
-} catch (e) {}
+} catch (e) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Fallback memory poll failed:', e && e.message ? e.message : e);
+}
 },
 startLivePolling: function() {
 var self = this;
@@ -899,24 +980,29 @@ if (self.renderAdvancedContent) self.renderAdvancedContent(self.liveMetrics);
 if (self.collectionDisabled) return;
 var liveAcc = document.getElementById('advancedAccordion');
 if (liveAcc && liveAcc.open) setTimeout(function() { self.fetchLivePoint(); }, 50);
-if (window._rcPollingTimer) clearInterval(window._rcPollingTimer);
-window._rcPollingTimer = setInterval(function() {
+if (window._rcMetricPollingTimer) clearInterval(window._rcMetricPollingTimer);
+window._rcMetricPollingTimer = setInterval(function() {
 if (!self.isStandaloneEndpoint && !document.getElementById('dataCollectionProxyCard') && !document.getElementById('rcChildPageRoot')) {
-clearInterval(window._rcPollingTimer); window._rcPollingTimer = null; return;
+clearInterval(window._rcMetricPollingTimer); window._rcMetricPollingTimer = null; return;
 }
 if (!document.hidden) self.fetchLivePoint();
 }, 60000);
 },
 setupVisibilityListener: function() {
 var self = this;
-if (window._rcVisibilityHandler) document.removeEventListener('visibilitychange', window._rcVisibilityHandler);
-window._rcVisibilityHandler = function() {
+if (window._rcMetricVisibilityHandler) document.removeEventListener('visibilitychange', window._rcMetricVisibilityHandler);
+window._rcMetricVisibilityHandler = function() {
 if (!self.isStandaloneEndpoint && !document.getElementById('dataCollectionProxyCard') && !document.getElementById('rcChildPageRoot')) {
-document.removeEventListener('visibilitychange', window._rcVisibilityHandler); window._rcVisibilityHandler = null; return;
+document.removeEventListener('visibilitychange', window._rcMetricVisibilityHandler); window._rcMetricVisibilityHandler = null; return;
 }
-if (!document.hidden) self.fetchLivePoint();
+if (!document.hidden) {
+var nowTs = Date.now();
+if (self._lastVisRefreshTs && (nowTs - self._lastVisRefreshTs) < 3000) return;
+self._lastVisRefreshTs = nowTs;
+self.fetchLivePoint();
+}
 };
-document.addEventListener('visibilitychange', window._rcVisibilityHandler);
+document.addEventListener('visibilitychange', window._rcMetricVisibilityHandler);
 },
 normalizePoint: function(raw) {
 if (!raw) return null;
@@ -1020,27 +1106,29 @@ self._isLoadingFiles = true;
 var fromVal = self.currentFromDate || self.availableDates[0], toVal = self.currentToDate || self.availableDates[self.availableDates.length - 1];
 var selectedDates = self.availableDates.filter(function(d) { return d >= fromVal && d <= toVal; });
 var todayStr = self.formatLocalDateStr(new Date());
-var reqGranMin = (self.isStandaloneEndpoint && (parseInt(self.currentGranularity, 10) || 1) > 1) ? (parseInt(self.currentGranularity, 10) || 1) : 1;
+var parsedGran = parseInt(self.currentGranularity, 10) || 1;
+var reqGranMin = (!self.isParentMainPage && parsedGran >= 5) ? parsedGran : 1;
 var granTag = reqGranMin > 1 ? ('g' + reqGranMin + '_') : '';
 var appNs = 'met_' + String(self.parentId || self.appId || '0') + '_r', revPrefix = appNs + String(self.dataRevision || 1) + '_', rawPrefix = revPrefix + granTag, pk = self.getAllowedParseKeys(), fCachePrefix = rawPrefix + pk.sig + '_';
 var todayRawKey = revPrefix + 'today_' + todayStr, todayPtsKey = revPrefix + pk.sig + '_today_' + todayStr;
-window._rcDateRawCache = window._rcDateRawCache || {};
-window._rcDateFileCache = window._rcDateFileCache || {};
-window._rcTodaySnapCache = window._rcTodaySnapCache || {};
+window._rcMetricDateRawCache = window._rcMetricDateRawCache || {};
+window._rcMetricDateFileCache = window._rcMetricDateFileCache || {};
+window._rcMetricTodaySnapCache = window._rcMetricTodaySnapCache || {};
+self.pruneRamDateCaches(appNs, revPrefix);
 var idbCandidates = [];
 for (var ic = 0; ic < selectedDates.length; ic++) {
 var cd = selectedDates[ic];
-if (cd < todayStr && window._rcDateFileCache[fCachePrefix + cd] === undefined) {
-if (window._rcDateRawCache[rawPrefix + cd] !== undefined) {
-var ramTxt = window._rcDateRawCache[rawPrefix + cd];
-window._rcDateFileCache[fCachePrefix + cd] = ramTxt ? self.parseMetricContent(ramTxt) : [];
+if (cd < todayStr && window._rcMetricDateFileCache[fCachePrefix + cd] === undefined) {
+if (window._rcMetricDateRawCache[rawPrefix + cd] !== undefined) {
+var ramTxt = window._rcMetricDateRawCache[rawPrefix + cd];
+window._rcMetricDateFileCache[fCachePrefix + cd] = ramTxt ? self.parseMetricContent(ramTxt) : [];
 } else {
 idbCandidates.push(rawPrefix + cd);
 }
-} else if (cd === todayStr && window._rcTodaySnapCache[todayPtsKey] === undefined) {
-if (window._rcDateRawCache[todayRawKey] !== undefined) {
-var tRam = window._rcDateRawCache[todayRawKey];
-window._rcTodaySnapCache[todayPtsKey] = tRam ? self.parseMetricContent(tRam) : [];
+} else if (cd === todayStr && window._rcMetricTodaySnapCache[todayPtsKey] === undefined) {
+if (window._rcMetricDateRawCache[todayRawKey] !== undefined) {
+var tRam = window._rcMetricDateRawCache[todayRawKey];
+window._rcMetricTodaySnapCache[todayPtsKey] = tRam ? self.parseMetricContent(tRam) : [];
 } else {
 idbCandidates.push(todayRawKey);
 }
@@ -1052,25 +1140,25 @@ for (var ih = 0; ih < idbCandidates.length; ih++) {
 var hk = idbCandidates[ih];
 if (idbHits[hk] !== undefined) {
 var ht = idbHits[hk];
-window._rcDateRawCache[hk] = ht;
+window._rcMetricDateRawCache[hk] = ht;
 if (hk === todayRawKey) {
-window._rcTodaySnapCache[todayPtsKey] = ht ? self.parseMetricContent(ht) : [];
+window._rcMetricTodaySnapCache[todayPtsKey] = ht ? self.parseMetricContent(ht) : [];
 } else {
 var hd = hk.slice(rawPrefix.length);
-window._rcDateFileCache[fCachePrefix + hd] = ht ? self.parseMetricContent(ht) : [];
+window._rcMetricDateFileCache[fCachePrefix + hd] = ht ? self.parseMetricContent(ht) : [];
 }
 }
 }
 }
-var cachedTodayPts = window._rcTodaySnapCache[todayPtsKey];
+var cachedTodayPts = window._rcMetricTodaySnapCache[todayPtsKey];
 var cachedTodaySince = (Array.isArray(cachedTodayPts) && cachedTodayPts.length > 0) ? Number(cachedTodayPts[cachedTodayPts.length - 1].epoch || 0) : 0;
 var newIdbEntries = {};
 async function fetchSingleDate(d) {
 var isToday = (d === todayStr), fKey = fCachePrefix + d;
-if (!isToday && window._rcDateFileCache[fKey] !== undefined) return window._rcDateFileCache[fKey];
+if (!isToday && window._rcMetricDateFileCache[fKey] !== undefined) return window._rcMetricDateFileCache[fKey];
 if (isToday && self.apiFilesBatchPath) {
 var okToday = await self.fetchBatchDateMetrics([todayStr], newIdbEntries, { todayStr: todayStr, todaySinceEpoch: cachedTodaySince });
-if (okToday && window._rcTodaySnapCache[todayPtsKey]) return window._rcTodaySnapCache[todayPtsKey];
+if (okToday && window._rcMetricTodaySnapCache[todayPtsKey]) return window._rcMetricTodaySnapCache[todayPtsKey];
 }
 var text = await self.fetchDateMetricText(d, isToday);
 if (text) {
@@ -1078,24 +1166,24 @@ var parsed = self.parseMetricContent(text);
 if (!isToday) {
 var nextRawP = appNs + String(self.dataRevision || 1) + '_' + granTag;
 var nextFp = nextRawP + pk.sig + '_' + d, nextRk = nextRawP + d;
-window._rcDateRawCache[nextRk] = text;
-window._rcDateFileCache[nextFp] = parsed;
+window._rcMetricDateRawCache[nextRk] = text;
+window._rcMetricDateFileCache[nextFp] = parsed;
 if (d < todayStr) newIdbEntries[nextRk] = text;
 } else {
-window._rcDateRawCache[todayRawKey] = text;
-window._rcTodaySnapCache[todayPtsKey] = parsed;
+window._rcMetricDateRawCache[todayRawKey] = text;
+window._rcMetricTodaySnapCache[todayPtsKey] = parsed;
 newIdbEntries[todayRawKey] = text;
 }
 return parsed;
 }
 if (!isToday) {
-window._rcDateRawCache[rawPrefix + d] = '';
-window._rcDateFileCache[fKey] = [];
+window._rcMetricDateRawCache[rawPrefix + d] = '';
+window._rcMetricDateFileCache[fKey] = [];
 if (d < todayStr) newIdbEntries[rawPrefix + d] = '';
 }
 return [];
 }
-var uncachedPast = selectedDates.filter(function(d) { return d !== todayStr && window._rcDateFileCache[fCachePrefix + d] === undefined; });
+var uncachedPast = selectedDates.filter(function(d) { return d !== todayStr && window._rcMetricDateFileCache[fCachePrefix + d] === undefined; });
 var hasTodaySel = selectedDates.indexOf(todayStr) !== -1;
 var batchQueue = uncachedPast.slice();
 if (hasTodaySel && self.apiFilesBatchPath) batchQueue.push(todayStr);
@@ -1129,10 +1217,10 @@ workers.push((async function() {
 while (nextDateIdx < selectedDates.length) {
 var idx = nextDateIdx++;
 var dt = selectedDates[idx];
-if (dt === todayStr && window._rcTodaySnapCache[todayPtsKey] !== undefined && (batchQueue.indexOf(todayStr) !== -1 && (uncachedPast.length >= 1 || cachedTodaySince > 0))) {
-batchResults[idx] = window._rcTodaySnapCache[todayPtsKey];
-} else if (dt !== todayStr && window._rcDateFileCache[fCachePrefix + dt] !== undefined) {
-batchResults[idx] = window._rcDateFileCache[fCachePrefix + dt];
+if (dt === todayStr && window._rcMetricTodaySnapCache[todayPtsKey] !== undefined && (batchQueue.indexOf(todayStr) !== -1 && (uncachedPast.length >= 1 || cachedTodaySince > 0))) {
+batchResults[idx] = window._rcMetricTodaySnapCache[todayPtsKey];
+} else if (dt !== todayStr && window._rcMetricDateFileCache[fCachePrefix + dt] !== undefined) {
+batchResults[idx] = window._rcMetricDateFileCache[fCachePrefix + dt];
 } else {
 batchResults[idx] = await fetchSingleDate(dt);
 }

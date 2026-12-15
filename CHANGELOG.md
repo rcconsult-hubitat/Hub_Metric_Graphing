@@ -2,6 +2,12 @@
 
 All notable user-facing changes to **Hub Metric Graphing** (`rcHubMetricGraph`) are documented in this file.
 
+## [1.4.0] - 2026-12-15
+
+- **Configurable Graph Smoothing**: Added non-destructive **Graph Smoothing** (`Off`, `Light`, `Medium`, `High`) in **Graph Settings** and via the `&smoothing=` Fullscreen/SVG dashboard URL parameter to clean up transient spikes while preserving genuine step changes.
+- **Unified Metric Titles & CSV Headers**: Standardized all 12 metric display titles alphabetically (`5 min. CPU Average (%)`, `Database Size (MB)`, `Direct Java (MB)`, `Free Java (MB)`, `Free OS (MB)`, `Gateway Packet Loss (%)`, `Gateway Ping Jitter (ms)`, `Gateway Ping Latency (ms)`, `Hub Temperature (°C/°F)`, `Hub Uptime (Seconds)`, `Local Storage Utilization (MB)`, and `Total Java (MB)`) across settings, Graph editors, and CSV export/import headers.
+- **Hubitat UI2 Alignment, Dark-Theme Embeds & Nordic Sorting**: Standardized UI2 typography (`Roboto`), control heights, non-truncating metadata pills, Chart.js axis/annotation measurement fonts, pre-paint `auto` dark-theme boot on standalone **Fullscreen** and **SVG** embeds, explicit UTF-8 API error headers, and Nordic (`A–Z, æ, ø, å`) alphabetical sorting across modes, dropdowns, and tables.
+
 ## [1.3.0] - 2026-12-10
 
 - **Faster Multi-Month Graph Loading & Instant Repeat Opens**: Multi-week and multi-month hub health charts now load and redraw dramatically faster with progressive chart rendering, local browser day caching, and live incremental updates without re-downloading full daily history.

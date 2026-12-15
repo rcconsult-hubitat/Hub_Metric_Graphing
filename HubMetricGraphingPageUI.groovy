@@ -91,11 +91,17 @@ Map mainPage(Map params = null) {
 
 String getAppTopbarHtml() {
     return getCachedStaticString("appTopbarHtml") {
-        """<div class="reliability-center w-full"><div class="rc-hub-topbar flex justify-content-end align-items-center mb-3"><div class="rc-hub-topbar-actions flex flex-wrap gap-2"><span class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0 rc-help-trigger rc-topbar-help-trigger" tabindex="0" aria-label="Overview &amp; Quick Guide" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-circle-question" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span><span class="rc-help-popup rc-topbar-help-popup surface-card border-1 surface-border border-round-lg p-3"><span class="block font-semibold text-base text-900 mb-2">Overview &amp; Quick Guide</span><span class="block text-sm text-600 line-height-3 mb-2">Monitor, record, and visualize your Hubitat hub's CPU, OS/Java memory, database size, storage, temperature, uptime, and gateway ping health directly on your hub.</span><ol class="mt-2 pt-2 pl-4 mb-0 text-sm text-900 line-height-3 border-top-1 surface-border"><li class="mb-1"><strong>Enable/Disable &amp; Configure Metrics:</strong> Click the green/red <strong>gauge icon</strong> on the first card to pause or resume metric logging, or click <strong>Configure</strong> (or the gear icon) to choose which hub metrics to record and set retention.</li><li class="mb-1"><strong>Create &amp; Customize Graphs:</strong> In <strong>Graph Management</strong>, enter a name and click <strong>Save</strong> or <strong>Save and Open Graph</strong>. Open any Graph to customize time ranges, granularity, event annotations, layouts, and copy Fullscreen or SVG dashboard URLs.</li><li class="mb-1"><strong>Monitor Live Values:</strong> Expand <strong>Live Values</strong> to inspect real-time metric readings polled directly from the hub.</li><li><strong>Backfill Events, Export &amp; Manage Files:</strong> Expand <strong>File Management</strong> (or click the top-bar folder icon) to retroactively import hub reboot/backup/mode event markers, export date ranges to JSON/CSV, import backups, or reset storage.</li></ol></span></span><a href="/hub/fileManager" target="_blank" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button app-button-link flex-shrink-0" title="Open Hubitat File Manager" aria-label="Open Hubitat File Manager" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-folder-open" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></a><button type="button" id="topGearConfigBtn" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0" title="Metric Collection Settings" aria-label="Metric Collection Settings" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-gear" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></button></div></div></div>"""
+        """<div class="reliability-center w-full"><div class="rc-hub-topbar flex justify-content-end align-items-center mb-3"><div class="rc-hub-topbar-actions flex flex-wrap gap-2"><span class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0 rc-help-trigger rc-topbar-help-trigger" tabindex="0" aria-label="Overview &amp; Quick Guide" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-circle-question" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span><span class="rc-help-popup rc-topbar-help-popup surface-card border-1 surface-border border-round-lg p-3"><span class="block font-semibold text-base text-900 mb-2">Overview &amp; Quick Guide</span><span class="block text-sm text-600 line-height-3 mb-2">Monitor, record, and visualize your Hubitat hub's CPU, OS/Java memory, database size, storage, temperature, uptime, and gateway ping health directly on your hub.</span><ol class="mt-2 pt-2 pl-4 mb-0 text-sm text-900 line-height-3 border-top-1 surface-border"><li class="mb-1"><strong>Enable/Disable &amp; Configure Metrics:</strong> Click the green/red <strong>gauge icon</strong> on the first card to pause or resume metric logging, or click <strong>Configure</strong> (or the gear icon) to choose which hub metrics to record and set retention.</li><li class="mb-1"><strong>Create &amp; Customize Graphs:</strong> In <strong>Graph Management</strong>, enter a name and click <strong>Save</strong> or <strong>Save and Open Graph</strong>. Open any Graph to customize time ranges, granularity, event annotations, layouts, and copy Fullscreen or SVG dashboard URLs.</li><li class="mb-1"><strong>Monitor Live Values:</strong> Expand <strong>Live Values</strong> to inspect real-time metric readings polled directly from the hub.</li><li><strong>Backfill Events, Export &amp; Manage Files:</strong> Expand <strong>File Management</strong> (or click the top-bar folder icon) to retroactively import hub reboot/backup/mode event markers, export date ranges to JSON/CSV, import backups, or reset storage.</li></ol></span></span><a href="/hub/fileManager" target="_blank" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button app-button-link flex-shrink-0" title="Open Hubitat File Manager" aria-label="Open Hubitat File Manager" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-folder-tree" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></a><button type="button" id="topGearConfigBtn" class="p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0" title="Metric Collection Settings" aria-label="Metric Collection Settings" data-pc-name="button" data-pc-section="root"><span class="p-button-icon fa-regular fa-gear" data-pc-section="icon"></span><span class="p-button-label" data-pc-section="label">&nbsp;</span></button></div></div></div>"""
     }
 }
 
 String renderAppHeaderOverview() {
+    String rawTok = (state.accessToken ?: "").toString()
+    if (rawTok) {
+        String tokenEnc = URLEncoder.encode(rawTok, "UTF-8")
+        String cssUrl = "/apps/api/${app.id}/api/asset?k=parent_css&v=${STATIC_BUNDLE_VERSION}&access_token=${tokenEnc}"
+        return """${getSharedUi2HeadLinks()}<style class="rc-critical-style">${getCriticalAntiFoucCss()}</style><link rel="stylesheet" href="${cssUrl}">${getAppTopbarHtml()}"""
+    }
     return """${getSharedUi2HeadLinks()}<style class="rc-theme-style">${getCombinedParentCssBlock()}</style>${getAppTopbarHtml()}"""
 }
 
@@ -114,7 +120,7 @@ String renderTopCollectionProxyCard(Map<String, String> metricOptions = [:], Lis
     String collBtnTitle = paused ? "Data collection disabled - click to enable" : "Data collection enabled - click to disable"
     String collTitle = paused ? "Collection paused" : "Metrics tracked"
 
-    return """<div class="reliability-center w-full"><div class="grid mb-1"><div class="col-12 md:col-4"><section id="dataCollectionProxyCard" class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><button type="button" id="appEnableToggleBtn" class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem rc-app-enable-btn ${collBtnStateCls}" data-enabled="${!paused}" title="${collBtnTitle}" aria-label="${collBtnTitle}"><i class="fa-regular fa-gauge-high text-xl"></i></button><div class="flex-1 min-w-0"><div class="text-2xl font-semibold">${metricCount}</div><div id="kpiCollectionStatusTitle" class="font-medium">${collTitle}</div><div class="text-sm text-600 mt-1">Polling every ${pollStr}</div></div><button type="button" id="openConfigPageBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-sliders-up"></span><span class="p-button-label">Configure</span></button></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning" aria-hidden="true"><i class="fa-regular fa-chart-line text-xl"></i></span><div><div id="kpiSubAppCount" class="text-2xl font-semibold">${subAppCountStr}</div><div class="font-medium">Graphs</div><div class="text-sm text-600 mt-1">Configured graphs &amp; dashboard URLs</div></div></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info" aria-hidden="true"><i class="fa-regular fa-calendar-days text-xl"></i></span><div><div class="text-2xl font-semibold">${daysCount}</div><div class="font-medium">Days recorded</div><div class="text-sm text-600 mt-1">${filesCount} metric log file${filesCount == 1 ? '' : 's'} stored on hub</div></div></section></div></div><div class="flex flex-wrap align-items-center gap-2 text-sm text-600 mb-3" role="status"><span>${metricCount} metrics enabled</span><span aria-hidden="true">&middot;</span><span>Last read <span id="headerLastReadVal">${lastReadStr}</span></span><span aria-hidden="true">&middot;</span><span>Poll interval ${pollStr}</span><span aria-hidden="true">&middot;</span><span>Retention ${retStr} days; daily auto-compression enabled</span><span aria-hidden="true">&middot;</span><span>Average weekly storage consumption <span id="headerWeeklyStorageVal">${weeklyStorageStr}</span></span></div></div>"""
+    return """<div class="reliability-center w-full"><div class="grid mb-2"><div class="col-12 md:col-4"><section id="dataCollectionProxyCard" class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><button type="button" id="appEnableToggleBtn" class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem rc-app-enable-btn ${collBtnStateCls}" data-enabled="${!paused}" title="${collBtnTitle}" aria-label="${collBtnTitle}"><i class="fa-regular fa-gauge-high text-xl"></i></button><div class="flex-1 min-w-0"><div class="text-2xl font-semibold">${metricCount}</div><div id="kpiCollectionStatusTitle" class="font-medium">${collTitle}</div><div class="text-sm text-600 mt-1">Polling every ${pollStr}</div></div><button type="button" id="openConfigPageBtn" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0"><span class="p-button-icon p-button-icon-left fa-regular fa-sliders-up"></span><span class="p-button-label">Configure</span></button></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-warning" aria-hidden="true"><i class="fa-regular fa-chart-line text-xl"></i></span><div><div id="kpiSubAppCount" class="text-2xl font-semibold">${subAppCountStr}</div><div class="font-medium">Graphs</div><div class="text-sm text-600 mt-1">Configured graphs &amp; dashboard URLs</div></div></section></div><div class="col-12 md:col-4"><section class="surface-card border-1 surface-border border-round-lg p-3 h-full flex align-items-center gap-3"><span class="flex align-items-center justify-content-center border-circle flex-shrink-0 w-3rem h-3rem p-tag p-tag-info" aria-hidden="true"><i class="fa-regular fa-calendar-days text-xl"></i></span><div><div class="text-2xl font-semibold">${daysCount}</div><div class="font-medium">Days recorded</div><div class="text-sm text-600 mt-1">${filesCount} metric log file${filesCount == 1 ? '' : 's'} stored on hub</div></div></section></div></div><div class="flex flex-wrap align-items-center gap-2 text-sm text-600 mb-3" role="status"><span>${metricCount} metrics enabled</span><span aria-hidden="true">&middot;</span><span>Last read <span id="headerLastReadVal">${lastReadStr}</span></span><span aria-hidden="true">&middot;</span><span>Poll interval ${pollStr}</span><span aria-hidden="true">&middot;</span><span>Retention ${retStr} days; daily auto-compression enabled</span><span aria-hidden="true">&middot;</span><span>Average weekly storage consumption <span id="headerWeeklyStorageVal">${weeklyStorageStr}</span></span></div></div>"""
 }
 
 Map configPage(Map params = null) {
@@ -132,10 +138,10 @@ Map configPage(Map params = null) {
                 width: 12
 
             paragraph(stripLibraryMarkers("""
-                <div class="flex flex-column gap-1" style="margin-bottom: 0.85rem;">
-                    <label for="pollIntervalReadOnly" class="rc-poll-interval-label font-bold pl-2 flex align-items-center mb-1">
+                <div>
+                    <label for="pollIntervalReadOnly" class="rc-poll-interval-label flex align-items-center">
                         <span>Poll Interval</span>
-                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">This is hardcoded to 1 Minute because data collection only generates 10 KB data per day.</span></span>
+                        <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Fixed at 1 Minute for high-resolution diagnostics. Samples are RAM-buffered (flushed every 5 minutes) and auto-compressed nightly with columnar GZIP, using only ~2&ndash;10 KB of storage per day depending on enabled metrics.</span></span>
                     </label>
                     <input type="text" id="pollIntervalReadOnly" class="p-inputtext p-component p-disabled w-full border-round-3xl" value="1 Minute" disabled readonly aria-label="Poll Interval" data-pc-name="inputtext" data-pc-section="root">
                 </div>
@@ -199,32 +205,33 @@ String getConfigPageCssBlock() {
         .mdl-cell:empty, .mdl-card:empty { display: none !important; margin: 0 !important; padding: 0 !important; height: 0 !important; border: none !important; }
         .rc-header-section-wrapper, .mdl-card:has(.rc-config-section-card), .mdl-card:has(.rc-header-card), .form-horizontal { background: transparent !important; border: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; min-height: unset !important; height: auto !important; width: 100% !important; max-width: 100% !important; display: block !important; box-sizing: border-box !important; overflow: visible !important; }
         .rc-config-section-card { padding: 1.25rem !important; margin: 0 0 1rem 0 !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; overflow: visible !important; display: block !important; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; color: var(--text-primary) !important; }
-        .rc-config-section-card h3, .rc-config-section-card h4, .rc-config-section-card legend, .rc-config-section-card .section-title, .rc-config-section-card .mdl-card__title-text, .rc-config-section-card .collapse-title { display: flex !important; align-items: center !important; gap: 0.5rem !important; font-family: var(--font-family) !important; font-size: 1.25rem !important; font-weight: 700 !important; color: var(--text-color) !important; margin: 0 0 1rem 0 !important; padding: 0 !important; border-bottom: none !important; text-transform: none !important; letter-spacing: normal !important; width: 100% !important; line-height: 1.4 !important; }
-        .rc-config-section-card .mdl-cell, .rc-config-section-card [class*="mdl-cell--"], .rc-config-section-card .col-xs-12, .rc-config-section-card .col-sm-12, .rc-config-section-card .col-md-12, .rc-config-section-card .col-lg-12, .rc-config-section-card .col-xs-6, .rc-config-section-card .col-sm-6, .rc-config-section-card .col-md-6, .rc-config-section-card .col-md-4, .rc-config-section-card .col-md-8 { margin: 0 0 0.85rem 0 !important; padding: 0 !important; width: 100% !important; max-width: 100% !important; flex: 0 0 100% !important; min-height: unset !important; display: block !important; box-sizing: border-box !important; overflow: visible !important; }
-        .rc-config-section-card .mdl-cell:has(> h3), .rc-config-section-card .mdl-cell:has(> h4), .rc-config-section-card .mdl-cell:has(> legend), .rc-config-section-card .mdl-cell:has(> .section-title), .rc-config-section-card .mdl-cell:has(> .mdl-card__title-text), .rc-config-section-card .mdl-cell:has(> .collapse-title), .mdl-cell:has(> .rc-header-card) { margin: 0 !important; }
-        .rc-config-section-card .mdl-cell:has(.p-inputswitch):not(:has(#rcModernMetricSelector)) { margin: 0 0 0.5rem 0 !important; }
-        .rc-config-section-card .mdl-cell:has(#rcModernMetricSelector) { margin-bottom: 0 !important; }
-        .rc-config-section-card .mdl-cell:last-child { margin-bottom: 0 !important; }
+        .rc-config-section-card h3, .rc-config-section-card h4, .rc-config-section-card legend, .rc-config-section-card .section-title, .rc-config-section-card .mdl-card__title-text, .rc-config-section-card .collapse-title { display: flex !important; align-items: center !important; gap: 0.5rem !important; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1.25rem !important; font-weight: 700 !important; color: var(--text-color, var(--text-primary)) !important; margin: 0 0 1rem 0 !important; padding: 0 !important; border-bottom: none !important; text-transform: none !important; letter-spacing: normal !important; width: 100% !important; line-height: 1.4 !important; }
+        .rc-config-section-card .mdl-grid { display: flex !important; flex-direction: column !important; gap: 1.25rem !important; position: relative !important; margin: 0 !important; padding: 0 !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; overflow: visible !important; }
+        .rc-config-section-card .mdl-grid > .form-group:not(:has(.mdl-cell)):not(:has(input:not([type="hidden"]))) { position: absolute !important; width: 0 !important; height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; pointer-events: none !important; }
+        .rc-config-section-card .mdl-cell, .rc-config-section-card [class*="mdl-cell--"], .rc-config-section-card .col-xs-12, .rc-config-section-card .col-sm-12, .rc-config-section-card .col-md-12, .rc-config-section-card .col-lg-12, .rc-config-section-card .col-xs-6, .rc-config-section-card .col-sm-6, .rc-config-section-card .col-md-6, .rc-config-section-card .col-md-4, .rc-config-section-card .col-md-8 { margin: 0 !important; padding: 0 !important; width: 100% !important; max-width: 100% !important; flex: 0 0 auto !important; min-height: unset !important; display: block !important; box-sizing: border-box !important; overflow: visible !important; }
         .rc-config-section-card .form-group, .rc-config-section-card .mdl-textfield, .rc-config-section-card .mdl-selectfield, .rc-config-section-card .input-field, .rc-config-section-card .he-input-wrapper, .rc-config-section-card .SumoSelect { margin: 0 !important; padding: 0 !important; width: 100% !important; max-width: 100% !important; display: block !important; position: relative !important; box-sizing: border-box !important; }
         .rc-config-section-card .mdl-textfield:after, .rc-config-section-card .mdl-textfield:before, .rc-config-section-card .mdl-selectfield:after, .rc-config-section-card .mdl-selectfield:before, .rc-config-section-card .mdl-textfield__label:after, .rc-config-section-card .mdl-selectfield__icon, .rc-config-section-card .mdl-selectfield i, .rc-config-section-card .mdl-textfield i.mdl-icon-toggle__label, .rc-config-section-card .form-group i.material-icons, .rc-config-section-card .mdl-cell i.material-icons, .rc-config-section-card .SumoSelect > .CaptionCont, .rc-config-section-card .SumoSelect > .optWrapper, .rc-config-section-card .select-wrapper span.caret { display: none !important; content: none !important; }
-        .rc-config-section-card .control-label, .rc-config-section-card label.mdl-textfield__label, .rc-config-section-card label.mdl-selectfield__label, .rc-config-section-card .rc-poll-interval-label, .rc-config-section-card .mdl-cell label:not(.mdl-switch):not(.mdl-checkbox):not(.rc-pv-switch-label), .rc-config-section-card .form-group > label:not(.mdl-switch):not(.mdl-checkbox):not(.rc-pv-switch-label), .rc-config-section-card .mdl-textfield > label:not(.mdl-switch):not(.mdl-checkbox):not(.rc-pv-switch-label) { font-family: var(--font-family) !important; font-size: 1rem !important; font-weight: 700 !important; color: var(--text-color) !important; margin: 0 0 0.35rem 0 !important; padding: 0 0 0 0.5rem !important; display: flex !important; align-items: center !important; position: static !important; top: auto !important; left: auto !important; transform: none !important; pointer-events: auto !important; width: 100% !important; line-height: 1.4 !important; }
+        .rc-config-section-card .p-dropdown.w-full { max-width: 380px !important; height: 2.75rem !important; min-height: 2.75rem !important; }
+        .rc-config-section-card .p-dropdown.w-full .p-dropdown-label { padding: 0 0.25rem 0 1rem !important; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; }
+        .rc-config-section-card .control-label, .rc-config-section-card label.mdl-textfield__label, .rc-config-section-card label.mdl-selectfield__label, .rc-config-section-card .rc-poll-interval-label, .rc-config-section-card .mdl-cell label:not(.mdl-switch):not(.mdl-checkbox):not(.rc-pv-switch-label), .rc-config-section-card .form-group > label:not(.mdl-switch):not(.mdl-checkbox):not(.rc-pv-switch-label), .rc-config-section-card .mdl-textfield > label:not(.mdl-switch):not(.mdl-checkbox):not(.rc-pv-switch-label) { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; font-weight: 600 !important; color: var(--text-color, var(--text-primary)) !important; margin: 0 0 0.375rem 0 !important; padding: 0 0 0 0.25rem !important; display: flex !important; align-items: center !important; position: static !important; top: auto !important; left: auto !important; transform: none !important; pointer-events: auto !important; width: 100% !important; line-height: 1.4 !important; }
+        .rc-config-section-card input[type="number"], .rc-config-section-card input[type="text"], #pollIntervalReadOnly { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; height: 2.75rem !important; min-height: 2.75rem !important; padding: 0.5rem 1rem !important; border-radius: 1.5rem !important; border: 1px solid var(--surface-border, var(--border-color)) !important; background: var(--bg-primary) !important; color: var(--text-primary) !important; width: 100% !important; max-width: 380px !important; box-sizing: border-box !important; -moz-appearance: textfield !important; appearance: textfield !important; }
         .rc-config-section-card input.p-inputtext.border-round-3xl { border-radius: 1.5rem !important; }
         .rc-config-section-card .req-ind, .rc-config-section-card .required-indicator, .rc-config-section-card span.required-indicator, .rc-config-section-card .form-group .required-indicator { display: none !important; }
         .rc-config-section-card input[type="number"]::-webkit-outer-spin-button, .rc-config-section-card input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none !important; margin: 0 !important; display: none !important; }
-        .rc-config-section-card input[type="number"] { -moz-appearance: textfield !important; appearance: textfield !important; }
+        .rc-config-section-card div.flex.align-items-center.py-1 { padding: 0 !important; }
         #rcModernMetricSelector { width: 100%; box-sizing: border-box; }
-        .rc-sensor-picker-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0.85rem; margin-bottom: 0.75rem; border-radius: var(--border-radius, 0.5rem); border: 1px solid var(--surface-border, var(--border-color)); background: var(--surface-ground, rgba(128, 128, 128, 0.06)); }
+        .rc-sensor-picker-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; margin-bottom: 0.75rem; border-radius: var(--border-radius, 0.5rem); border: 1px solid var(--surface-border, var(--border-color)); background: var(--surface-ground, rgba(128, 128, 128, 0.06)); }
         .rc-sensor-picker-summary { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; color: var(--text-color, var(--text-primary)); }
-        .rc-sensor-picker-summary i { font-size: 0.95rem; }
+        .rc-sensor-picker-summary i { font-size: 0.875rem; }
         .rc-sensor-picker-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
-        .rc-sensor-mini-btn { font-size: 0.875rem !important; padding: 0 0.85rem !important; height: 2.2rem !important; min-height: 2.2rem !important; white-space: nowrap !important; width: auto !important; min-width: 0 !important; }
+        .rc-sensor-mini-btn { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; padding: 0 1rem !important; height: 2.4rem !important; min-height: 2.4rem !important; white-space: nowrap !important; width: auto !important; min-width: 0 !important; }
         .rc-sensor-dev-grid { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; }
-        .rc-sensor-dev-tile { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 0.5rem; padding: 0.45rem 0.75rem; min-height: 2.9rem; margin-bottom: 0; border: 1px solid var(--surface-border, var(--border-color)); border-radius: var(--border-radius, 0.5rem); background-color: var(--surface-card, var(--bg-primary)); cursor: pointer; user-select: none; width: 100%; box-sizing: border-box; min-width: 0; box-shadow: none !important; transition: background-color 0.15s ease, border-color 0.15s ease; }
+        .rc-sensor-dev-tile { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 0.5rem; padding: 0.5rem 0.75rem; min-height: 2.75rem; margin-bottom: 0; border: 1px solid var(--surface-border, var(--border-color)); border-radius: var(--border-radius, 0.5rem); background-color: var(--surface-card, var(--bg-primary)); cursor: pointer; user-select: none; width: 100%; box-sizing: border-box; min-width: 0; box-shadow: none !important; transition: background-color 0.15s ease, border-color 0.15s ease; }
         .rc-sensor-dev-tile:hover { background-color: var(--surface-hover, rgba(0, 0, 0, 0.03)); }
         [data-theme="dark"] .rc-sensor-dev-tile:hover, [data-hubitat-theme="dark"] .rc-sensor-dev-tile:hover { background-color: var(--surface-hover, rgba(255, 255, 255, 0.04)); }
-        .rc-picker-item-left { display: flex; align-items: center; gap: 0.65rem; flex: 1 1 auto; min-width: 0; }
-        .rc-picker-item-left .p-inputswitch { margin-right: 0.15rem; flex-shrink: 0; }
-        .rc-sensor-dev-name { font-size: 0.875rem; font-weight: 400; color: var(--text-color, var(--text-primary)); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }""")
+        .rc-picker-item-left { display: flex; align-items: center; gap: 0.75rem; flex: 1 1 auto; min-width: 0; }
+        .rc-picker-item-left .p-inputswitch { margin-right: 0; flex-shrink: 0; }
+        .rc-sensor-dev-name { font-size: 1rem; font-weight: 400; color: var(--text-color, var(--text-primary)); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }""")
     }
 }
 
@@ -438,7 +445,7 @@ var wrapper = el.closest('.mdl-textfield, .form-group, .mdl-cell');
 if (wrapper) {
 wrapper.classList.remove('mdl-textfield', 'mdl-js-textfield', 'mdl-textfield--floating-label', 'is-upgraded', 'is-dirty');
 var lbl = wrapper.querySelector('label:not(.mdl-switch):not(.rc-pv-switch-label)');
-if (lbl) { lbl.classList.remove('mdl-textfield__label'); lbl.classList.add('font-bold', 'pl-2', 'mb-1', 'flex', 'align-items-center'); }
+if (lbl) { lbl.classList.remove('mdl-textfield__label'); lbl.classList.add('flex', 'align-items-center'); }
 }
 });
 if (window.initHubitatPrimeSwitches) window.initHubitatPrimeSwitches(document);
@@ -466,7 +473,7 @@ m = document.createElement('div');
 m.id = 'rcCfgRegenModal';
 m.className = 'p-dialog-mask p-component-overlay p-component-overlay-enter rc-modal-overlay';
 m.setAttribute('data-pc-section', 'mask');
-m.innerHTML = '<div class="p-dialog p-component p-confirm-dialog hubitat-confirm-dialog" role="alertdialog" aria-labelledby="rcCfgRegenTitle" aria-modal="true" data-pc-name="dialog" data-pc-section="root" style="display:flex;flex-direction:column;pointer-events:auto;" data-pd-focustrap="true"><div class="p-dialog-header" data-pc-section="header"><span id="rcCfgRegenTitle" class="p-dialog-title" data-pc-section="title">Regenerate OAuth Token</span><div class="p-dialog-header-icons" data-pc-section="headericons"><button id="rcCfgRegenClose" class="p-dialog-header-icon p-dialog-header-close p-link" aria-label="Close" type="button" data-pc-section="closebutton" data-pc-group-section="headericon"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" class="p-icon p-dialog-header-close-icon" aria-hidden="true" data-pc-section="closebuttonicon"><path d="M8.01186 7.00933L12.27 2.75116C12.341 2.68501 12.398 2.60524 12.4375 2.51661C12.4769 2.42798 12.4982 2.3323 12.4999 2.23529C12.5016 2.13827 12.4838 2.0419 12.4474 1.95194C12.4111 1.86197 12.357 1.78024 12.2884 1.71163C12.2198 1.64302 12.138 1.58893 12.0481 1.55259C11.9581 1.51625 11.8617 1.4984 11.7647 1.50011C11.6677 1.50182 11.572 1.52306 11.4834 1.56255C11.3948 1.60204 11.315 1.65898 11.2488 1.72997L6.99067 5.98814L2.7325 1.72997C2.59553 1.60234 2.41437 1.53286 2.22718 1.53616C2.03999 1.53946 1.8614 1.61529 1.72901 1.74767C1.59663 1.88006 1.5208 2.05865 1.5175 2.24584C1.5142 2.43303 1.58368 2.61419 1.71131 2.75116L5.96948 7.00933L1.71131 11.2675C1.576 11.403 1.5 11.5866 1.5 11.7781C1.5 11.9696 1.576 12.1532 1.71131 12.2887C1.84679 12.424 2.03043 12.5 2.2219 12.5C2.41338 12.5 2.59702 12.424 2.7325 12.2887L6.99067 8.03052L11.2488 12.2887C11.3843 12.424 11.568 12.5 11.7594 12.5C11.9509 12.5 12.1346 12.424 12.27 12.2887C12.4053 12.1532 12.4813 11.9696 12.4813 11.7781C12.4813 11.5866 12.4053 11.403 12.27 11.2675L8.01186 7.00933Z" fill="currentColor"></path></svg></button></div></div><div class="p-dialog-content" data-pc-section="content"><span class="fa-regular fa-triangle-exclamation p-confirm-dialog-icon"></span><span class="p-confirm-dialog-message">This will immediately revoke active OAuth tokens across this app and all child Graphs. Existing dashboard URLs will need to be updated. Continue?</span></div><div class="p-dialog-footer" data-pc-section="footer"><button id="rcCfgRegenNo" class="p-button p-component p-confirm-dialog-reject p-button-primary" type="button" aria-label="Cancel" autofocus="" data-pc-name="rejectbutton" data-pc-extend="button" data-pc-section="root"><span class="p-button-label" data-pc-section="label">Cancel</span></button><button id="rcCfgRegenYes" class="p-button p-component p-confirm-dialog-accept p-button-text" type="button" aria-label="Regenerate" data-pc-name="acceptbutton" data-pc-extend="button" data-pc-section="root"><span class="p-button-label" data-pc-section="label">Regenerate</span></button></div></div>';
+m.innerHTML = '<div class="p-dialog p-component p-confirm-dialog hubitat-confirm-dialog" role="alertdialog" aria-labelledby="rcCfgRegenTitle" aria-modal="true" data-pc-name="dialog" data-pc-section="root" style="display:flex;flex-direction:column;pointer-events:auto;" data-pd-focustrap="true"><div class="p-dialog-header" data-pc-section="header"><span id="rcCfgRegenTitle" class="p-dialog-title" data-pc-section="title">Regenerate OAuth Token</span><div class="p-dialog-header-icons" data-pc-section="headericons"><button id="rcCfgRegenClose" class="p-dialog-header-icon p-dialog-header-close p-link" aria-label="Close" type="button" data-pc-section="closebutton" data-pc-group-section="headericon"><i class="fa-regular fa-xmark" aria-hidden="true"></i></button></div></div><div class="p-dialog-content" data-pc-section="content"><span class="fa-regular fa-triangle-exclamation p-confirm-dialog-icon"></span><span class="p-confirm-dialog-message">This will immediately revoke active OAuth tokens across this app and all child Graphs. Existing dashboard URLs will need to be updated. Continue?</span></div><div class="p-dialog-footer" data-pc-section="footer"><button id="rcCfgRegenNo" class="p-button p-component p-confirm-dialog-reject p-button-primary" type="button" aria-label="Cancel" autofocus="" data-pc-name="rejectbutton" data-pc-extend="button" data-pc-section="root"><span class="p-button-label" data-pc-section="label">Cancel</span></button><button id="rcCfgRegenYes" class="p-button p-component p-confirm-dialog-accept p-button-text" type="button" aria-label="Regenerate" data-pc-name="acceptbutton" data-pc-extend="button" data-pc-section="root"><span class="p-button-label" data-pc-section="label">Regenerate</span></button></div></div>';
 document.body.appendChild(m);
 var cls = function() { m.classList.remove('rc-modal-open'); m.style.display = 'none'; if (m._rcEsc) { document.removeEventListener('keydown', m._rcEsc); m._rcEsc = null; } };
 m._cls = cls;
@@ -490,9 +497,19 @@ else applyUi2Styling();
 setTimeout(applyUi2Styling, 50); setTimeout(applyUi2Styling, 200);
 if (window.MutationObserver) {
 var rafPending = false;
-var observer = new MutationObserver(function() {
+var observer = new MutationObserver(function(mutations) {
 if (!document.getElementById('rcModernMetricSelector') && !document.querySelector('.rc-header-card')) { observer.disconnect(); var oldM = document.getElementById('rcCfgRegenModal'); if (oldM) { if (oldM._cls) oldM._cls(); try { oldM.remove(); } catch (eRmM) {} } return; }
 if (isMutating || rafPending) return;
+var hasRelevant = false;
+for (var mi = 0; mi < mutations.length; mi++) {
+var t = mutations[mi].target;
+var elT = (t && t.nodeType === 1) ? t : (t ? t.parentElement : null);
+if (!elT) continue;
+if (elT.closest && elT.closest('.p-dropdown-panel, #rcGlobalHelpPortal, .rc-help-portal, #rcModernMetricSelector, #rcCfgRegenModal')) continue;
+hasRelevant = true;
+break;
+}
+if (!hasRelevant) return;
 rafPending = true;
 requestAnimationFrame(function() { rafPending = false; applyUi2Styling(); });
 });
@@ -510,13 +527,13 @@ String renderConfigPageUi2Styles() {
         Boolean isSel = (settings == null || settings[sName] != false)
         [setting: sName, title: (m.title as String), icon: (m.icon as String), selected: isSel]
     }
-    String bootJson = groovy.json.JsonOutput.toJson([
+    String bootJson = safeInlineJson([
         appId        : appIdStr,
         hubTimeZone  : tzId,
         hubTempScale : getHubTempScale(),
         hubTimeFormat: getHubTimeFormat(),
         metricCatalog: metricPickerItems
-    ]).replaceAll("(?i)</script", "<\\\\/script")
+    ])
     String mountFn = "_rcMountMetricConfig_${STATIC_BUNDLE_VERSION}"
     String rawTok = (state.accessToken ?: "").toString()
     if (rawTok) {
@@ -631,12 +648,13 @@ var ban = document.getElementById('appPausedBanner');
 if (ban) ban.style.display = nowEn ? 'none' : '';
 self.collectionDisabled = !nowEn;
 if (nowEn) self.startLivePolling();
-else if (window._rcPollingTimer) { clearInterval(window._rcPollingTimer); window._rcPollingTimer = null; }
+else if (window._rcMetricPollingTimer) { clearInterval(window._rcMetricPollingTimer); window._rcMetricPollingTimer = null; }
 if (d.hubDisabled && wantEn) self.showNoticeModal('App Disabled in Hubitat', 'This app is currently disabled in Hubitat Apps list. Uncheck Disable on the Hubitat Apps page to resume collection.', false);
 } else {
 self.showNoticeModal('Toggle Failed', (d && d.error) || 'Could not update collection status.', true);
 }
 } catch (err) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Toggle collection failed:', err && err.message ? err.message : err);
 self.showNoticeModal('Toggle Failed', 'Network error while toggling data collection.', true);
 } finally {
 togBtn.disabled = false;
@@ -683,14 +701,14 @@ var totalCountEl = document.getElementById('subAppTotalCount');
 if (self.viewsLoaded === false) {
 if (kpiCountEl) kpiCountEl.textContent = '--';
 if (totalCountEl) totalCountEl.textContent = 'Loading...';
-container.innerHTML = '<div class="surface-ground border-1 surface-border border-round-lg p-3 text-center text-600 text-sm flex align-items-center justify-content-center gap-2"><i class="fa-regular fa-arrows-rotate rc-icon-spin"></i><span>Loading Graphs...</span></div>';
+container.innerHTML = '<div class="surface-ground border-1 surface-border border-round-lg p-3 text-center text-600 text-sm flex align-items-center justify-content-center gap-2"><i class="fa-regular fa-spinner fa-spin"></i><span>Loading Graphs...</span></div>';
 return;
 }
 var viewsMap = self.savedViews || {};
 var ids = Object.keys(viewsMap).sort(function(a, b) {
 var la = String((viewsMap[a] && viewsMap[a].label) || ('Graph #' + a));
 var lb = String((viewsMap[b] && viewsMap[b].label) || ('Graph #' + b));
-return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
+return natCmp(la, lb);
 });
 if (kpiCountEl) kpiCountEl.textContent = String(ids.length);
 if (totalCountEl) totalCountEl.textContent = ids.length + ' total';
@@ -702,7 +720,7 @@ var presetLabels = { day: 'Latest Day', week: 'Latest Week', month: 'Latest Mont
 var granLabels = { '1': 'Raw (1m)', '5': '5-Minute Average', '15': '15-Minute Average', '60': '1-Hour Average' };
 var themeLabels = { auto: 'Auto', light: 'Light', dark: 'Dark' };
 var defaultAnnCatalog = self.annotationCatalog || {}, defaultAnnOrder = Object.keys(defaultAnnCatalog);
-var html = '', tagCls = 'inline-block border-round text-xs font-semibold px-2 py-1 surface-ground border-1 surface-border text-900';
+var html = '', tagCls = 'rc-meta-pill';
 ids.forEach(function(id) {
 var v = viewsMap[id] || {}, childId = v.id || id, label = v.label || ('Graph #' + childId);
 var presetKey = String(v.preset || 'month'), dateRangeStr = presetLabels[presetKey] || presetKey;
@@ -731,7 +749,7 @@ var defAnnLbl = (catEntry && typeof catEntry === 'object') ? (catEntry.label || 
 enabledAnns.push(customAnnLbl || defAnnLbl);
 }
 });
-enabledAnns.sort(function(a, b) { return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' }); });
+enabledAnns.sort(natCmp);
 annStr = enabledAnns.length > 0 ? enabledAnns.join(', ') : 'None';
 }
 var configUrl = '/installedapp/configure/' + encodeURIComponent(childId) + '/childMainPage';
@@ -776,7 +794,10 @@ var resp = await fetch(self.apiDeleteViewPath, { method: 'POST', headers: { 'Con
 var data = await resp.json();
 if (resp.ok && data && data.success) { self.savedViews = data.savedViews || {}; self.renderSubAppList(); }
 else { btn.disabled = false; btn.innerHTML = '<span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Delete</span>'; }
-} catch (err) { btn.disabled = false; btn.innerHTML = '<span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Delete</span>'; }
+} catch (err) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Delete Graph failed:', err && err.message ? err.message : err);
+btn.disabled = false; btn.innerHTML = '<span class="p-button-icon p-button-icon-left fa-regular fa-trash-can"></span><span class="p-button-label">Delete</span>';
+}
 }
 });
 });
@@ -813,6 +834,7 @@ self.viewsLoaded = true;
 self.renderSubAppList();
 }
 } catch (err) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Refresh Graph list failed:', err && err.message ? err.message : err);
 if (self.viewsLoaded === false) {
 self.viewsLoaded = true;
 self.renderSubAppList();
@@ -824,13 +846,19 @@ var self = this;
 self.renderSubAppList();
 setTimeout(function() { self.lazyRefreshSubAppList(); }, self.viewsLoaded === false ? 0 : 100);
 if (window._rcMetricSubAppMgmtCleanup) window._rcMetricSubAppMgmtCleanup();
+var lastSubAppVisTs = 0;
 var onPageShow = function() {
 if (!document.getElementById('subAppMgmtAccordion')) { if (window._rcMetricSubAppMgmtCleanup) window._rcMetricSubAppMgmtCleanup(); return; }
 setTimeout(function() { self.lazyRefreshSubAppList(); }, 50);
 };
 var onVisChange = function() {
 if (!document.getElementById('subAppMgmtAccordion')) { if (window._rcMetricSubAppMgmtCleanup) window._rcMetricSubAppMgmtCleanup(); return; }
-if (!document.hidden) self.lazyRefreshSubAppList();
+if (!document.hidden) {
+var nowTs = Date.now();
+if (lastSubAppVisTs && (nowTs - lastSubAppVisTs) < 3000) return;
+lastSubAppVisTs = nowTs;
+self.lazyRefreshSubAppList();
+}
 };
 window.addEventListener('pageshow', onPageShow);
 document.addEventListener('visibilitychange', onVisChange);
@@ -863,6 +891,7 @@ self.showNoticeModal('Could Not Create Graph', data && data.error ? data.error :
 triggerBtn.innerHTML = origHtml; if (saveBtn) saveBtn.disabled = false; if (saveOpenBtn) saveOpenBtn.disabled = false;
 }
 } catch (err) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Create Graph failed:', err && err.message ? err.message : err);
 self.showNoticeModal('Could Not Create Graph', err && err.message ? err.message : 'Unexpected network error.', true);
 triggerBtn.innerHTML = origHtml; if (saveBtn) saveBtn.disabled = false; if (saveOpenBtn) saveOpenBtn.disabled = false;
 }
@@ -891,20 +920,20 @@ var liveAccEl = document.getElementById('advancedAccordion');
 if (liveAccEl && !liveAccEl.open) return;
 var contentEl = document.getElementById('advancedContent');
 if (!contentEl) return;
-var labels = { cpuAvg: '5 min. CPU Average (%)', dbSize: 'Database Size', directJava: 'Direct Java', freeJava: 'Free Java', freeOs: 'Free OS', gatewayPing: 'Gateway Ping', uptime: 'Hub Uptime', storageSize: 'Local Storage', packetLoss: 'Packet Loss', pingJitter: 'Ping Jitter', temp: 'Temperature', totalJava: 'Total Java' };
+var labels = { cpuAvg: '5 min. CPU Average', dbSize: 'Database Size', directJava: 'Direct Java', freeJava: 'Free Java', freeOs: 'Free OS', packetLoss: 'Gateway Packet Loss', pingJitter: 'Gateway Ping Jitter', gatewayPing: 'Gateway Ping Latency', temp: 'Hub Temperature', uptime: 'Hub Uptime', storageSize: 'Local Storage Utilization', totalJava: 'Total Java' };
 var rows = Object.keys(labels).filter(function(k) { return metrics && metrics[k] !== undefined; }).map(function(k) {
 var val = metrics[k], numVal = Number(val), displayVal = self.formatNumber(val);
 if (k === 'freeOs' || k === 'totalJava' || k === 'freeJava' || k === 'directJava' || k === 'dbSize' || k === 'storageSize') displayVal = self.formatNumber(val) + ' MB';
 else if (k === 'gatewayPing' || k === 'pingJitter') displayVal = self.formatNumber(val) + ' ms';
-else if (k === 'packetLoss') displayVal = self.formatNumber(val) + ' %';
+else if (k === 'packetLoss' || k === 'cpuAvg') displayVal = self.formatNumber(val) + ' %';
 else if (k === 'uptime') displayVal = self.formatNumber(val) + ' s (' + self.formatNumber(Number(val || 0) / 86400, 1) + ' days)';
 else if (k === 'temp') { numVal = Number(self.toDisplayMetricValue ? self.toDisplayMetricValue('temp', val) : val); displayVal = self.formatNumber(numVal) + ' ' + (self.getTempUnitLabel ? self.getTempUnitLabel() : '°C'); }
 return { key: k, name: labels[k], num: isNaN(numVal) ? 0 : numVal, display: displayVal };
 });
 var sortCol = self.liveSortCol || 'name', sortAsc = (self.liveSortAsc !== false);
 rows.sort(function(a, b) {
-var cmp = (sortCol === 'value') ? (a.num - b.num) : a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
-if (cmp === 0) cmp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+var cmp = (sortCol === 'value') ? (a.num - b.num) : natCmp(a.name, b.name);
+if (cmp === 0) cmp = natCmp(a.name, b.name);
 return sortAsc ? cmp : -cmp;
 });
 var iconFor = function(col) { return (sortCol !== col) ? 'fa-sort' : (sortAsc ? 'fa-arrow-up' : 'fa-arrow-down'); };
@@ -986,7 +1015,7 @@ var self = this;
 if (e) { e.preventDefault(); e.stopPropagation(); }
 if (!importedPoints || importedPoints.length === 0) {
 if (btnEl) {
-btnEl.textContent = '⚠ No Data Found';
+btnEl.innerHTML = '<span class="p-button-icon p-button-icon-left fa-regular fa-triangle-exclamation"></span><span class="p-button-label">No Data Found</span>';
 setTimeout(function() { btnEl.innerHTML = btnEl.getAttribute('data-original-html') || btnEl.getAttribute('data-original-text'); btnEl.disabled = false; }, 2000);
 }
 return;
@@ -1013,12 +1042,14 @@ var fileContent = mergedLines.map(function(item) { return JSON.stringify(self.bu
 await fetch(self.apiUploadPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'rc_hub_metrics_' + dk + '.json', content: fileContent }) });
 }
 if (btnEl) {
-btnEl.textContent = '✓ Imported (' + importedPoints.length + ')';
+btnEl.innerHTML = '<span class="p-button-icon p-button-icon-left fa-regular fa-check"></span><span class="p-button-label">Imported (' + importedPoints.length + ')</span>';
 setTimeout(function() { btnEl.innerHTML = btnEl.getAttribute('data-original-html') || btnEl.getAttribute('data-original-text'); btnEl.disabled = false; window.location.reload(); }, 1500);
 }
 },
 parseCsvMetricFile: function(csvText) {
-var self = this, lines = csvText.split(/\\r?\\n/).filter(function(l) { return l.trim().length > 0; });
+var self = this, cleanCsv = String(csvText || '');
+if (cleanCsv.charCodeAt(0) === 0xFEFF) cleanCsv = cleanCsv.slice(1);
+var lines = cleanCsv.split(/\\r?\\n/).filter(function(l) { return l.trim().length > 0; });
 if (lines.length < 2) return [];
 function parseCsvLine(str) {
 var result = [], cur = '', inQuotes = false;
@@ -1031,7 +1062,7 @@ else cur += c;
 result.push(cur.trim());
 return result;
 }
-var headers = parseCsvLine(lines[0]).map(function(h) { return h.toLowerCase().replace(/[^a-z0-9]/g, ''); });
+var headers = parseCsvLine(lines[0]).map(function(h) { return h.toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]/g, ''); });
 var records = [];
 var shortKeyMap = { uptime: 'u', freeOs: 'fo', cpuAvg: 'ca', totalJava: 'tj', freeJava: 'fj', directJava: 'dj', dbSize: 'db', storageSize: 'ls', gatewayPing: 'gp', packetLoss: 'pl', pingJitter: 'pj', temp: 'tp' };
 for (var i = 1; i < lines.length; i++) {
@@ -1045,14 +1076,10 @@ else if (colName === 'timestamp' || colName === 'time' || colName === 't') {}
 else if (colName === 'annotation' || colName === 'a') row.a = colVal ? colVal.trim() : '';
 else {
 var matchedKey = null, importFromF = false;
-if (colName === 'temperaturec' || colName === 'hubtemperaturec') { matchedKey = 'temp'; }
-else if (colName === 'temperaturef' || colName === 'hubtemperaturef') { matchedKey = 'temp'; importFromF = true; }
-else {
 Object.keys(self.metricOptions).forEach(function(k) {
-var titleClean = (self.metricOptions[k] || k).toLowerCase().replace(/[^a-z0-9]/g, '');
-if (colName === k.toLowerCase() || colName === titleClean) { matchedKey = k; if (k === 'temp' && colName === 'temperaturef') importFromF = true; }
+var titleClean = (self.metricOptions[k] || k).toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]/g, '');
+if (colName === k.toLowerCase() || colName === titleClean) { matchedKey = k; if (k === 'temp' && colName === titleClean && self.isFahrenheitScale && self.isFahrenheitScale()) importFromF = true; }
 });
-}
 if (matchedKey && shortKeyMap[matchedKey] && colVal !== '' && !isNaN(colVal)) {
 var numParsed = Number(colVal);
 if (matchedKey === 'temp' && importFromF) numParsed = Number(((numParsed - 32) * 5 / 9).toFixed(1));
@@ -1124,7 +1151,7 @@ line += ',' + (isNaN(val) ? '' : val);
 line += ',' + quoteCsvCell((row.annotation && typeof row.annotation === 'string') ? row.annotation : '');
 csvContent += line + '\\n';
 }
-var blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+var blob = new Blob([String.fromCharCode(0xFEFF) + csvContent], { type: 'text/csv;charset=utf-8;' });
 var link = document.createElement('a'), url = URL.createObjectURL(blob);
 var rangeStr = (self.currentFromDate && self.currentToDate) ? (self.currentFromDate === self.currentToDate ? self.currentFromDate : (self.currentFromDate + '_to_' + self.currentToDate)) : self.formatLocalDateStr(new Date());
 link.setAttribute('href', url); link.setAttribute('download', 'rc_hub_metrics_' + rangeStr + '.csv');
@@ -1139,8 +1166,8 @@ if (e) { e.preventDefault(); e.stopPropagation(); }
 var file = e.target.files && e.target.files[0]; if (!file) return;
 importJsonBtn.disabled = true; importJsonBtn.setAttribute('data-original-html', importJsonBtn.innerHTML); importJsonBtn.setAttribute('data-original-text', 'Import from JSON'); importJsonBtn.textContent = 'Importing...';
 var reader = new FileReader();
-reader.onload = function(evt) { self.processImportedPoints(self.parseMetricContent(evt.target.result), importJsonBtn, e); };
-reader.readAsText(file);
+reader.onload = function(evt) { var jt = String(evt.target.result || ''); if (jt.charCodeAt(0) === 0xFEFF) jt = jt.slice(1); self.processImportedPoints(self.parseMetricContent(jt), importJsonBtn, e); };
+reader.readAsText(file, 'UTF-8');
 });
 }
 var importCsvBtn = document.getElementById('importCsvBtn'), importCsvFileInput = document.getElementById('importCsvFileInput');
@@ -1152,7 +1179,7 @@ var file = e.target.files && e.target.files[0]; if (!file) return;
 importCsvBtn.disabled = true; importCsvBtn.setAttribute('data-original-html', importCsvBtn.innerHTML); importCsvBtn.setAttribute('data-original-text', 'Import from CSV'); importCsvBtn.textContent = 'Importing...';
 var reader = new FileReader();
 reader.onload = function(evt) { self.processImportedPoints(self.parseCsvMetricFile(evt.target.result), importCsvBtn, e); };
-reader.readAsText(file);
+reader.readAsText(file, 'UTF-8');
 });
 }
 var importRetroBtn = document.getElementById('importRetroEventsBtn'), importRetroIcon = document.getElementById('importRetroEventsBtnIcon'), importRetroLabel = document.getElementById('importRetroEventsBtnLabel'), importRetroErr = document.getElementById('importRetroEventsError');
@@ -1161,12 +1188,12 @@ importRetroBtn.addEventListener('click', async function(e) {
 if (e) { e.preventDefault(); e.stopPropagation(); }
 importRetroBtn.disabled = true;
 if (importRetroErr) { importRetroErr.style.display = 'none'; importRetroErr.textContent = ''; }
-if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-arrows-rotate rc-icon-spin';
+if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-spinner fa-spin';
 (importRetroLabel || importRetroBtn).textContent = 'Starting backfill...';
 var pollStopped = false, pollBusy = false, pollTimer = null;
 if (self.apiImportEventsStatusPath) {
 pollTimer = setInterval(async function() {
-if (pollStopped || pollBusy) return;
+if (pollStopped || pollBusy || document.hidden) return;
 pollBusy = true;
 try {
 var sep = self.apiImportEventsStatusPath.indexOf('?') !== -1 ? '&' : '?';
@@ -1177,7 +1204,9 @@ if (!pollStopped && st && st.success && st.running && st.message) {
 (importRetroLabel || importRetroBtn).textContent = String(st.message);
 }
 }
-} catch (ep) {} finally {
+} catch (ep) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Backfill status poll failed:', ep && ep.message ? ep.message : ep);
+} finally {
 pollBusy = false;
 }
 }, 300);
@@ -1240,7 +1269,9 @@ if (upResp && upResp.ok) daysUpdated++;
 }
 }
 self.loadedDataPoints = [];
-window._rcDateFileCache = {};
+window._rcMetricDateFileCache = {};
+window._rcMetricDateRawCache = {};
+window._rcMetricTodaySnapCache = {};
 if (data.dataRevision) self.dataRevision = Number(data.dataRevision) || ((self.dataRevision || 1) + 1);
 else if (daysUpdated > 0) self.dataRevision = (Number(self.dataRevision) || 1) + 1;
 if (data.weeklyStorageKb !== undefined) { self.weeklyStorageKb = data.weeklyStorageKb; if (self.renderWeeklyStorage) self.renderWeeklyStorage(); }
@@ -1251,8 +1282,8 @@ if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-le
 } else {
 if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-check';
 (importRetroLabel || importRetroBtn).textContent = count > 0
-? ('✓ Backfilled ' + countFmt + ' ' + (count === 1 ? 'event' : 'events') + ' (' + daysUpdated + ' ' + (daysUpdated === 1 ? 'day' : 'days') + ')')
-: '✓ Up to date (0 events added)';
+? ('Backfilled ' + countFmt + ' ' + (count === 1 ? 'event' : 'events') + ' (' + daysUpdated + ' ' + (daysUpdated === 1 ? 'day' : 'days') + ')')
+: 'Up to date (0 events added)';
 }
 } else {
 var errDetail = (data && data.error) ? data.error : ('HTTP ' + resp.status);
@@ -1261,6 +1292,7 @@ if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-le
 if (importRetroErr) { importRetroErr.textContent = 'Error: ' + errDetail; importRetroErr.style.display = 'block'; }
 }
 } catch (err) {
+if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Retroactive event backfill failed:', err && err.message ? err.message : err);
 pollStopped = true;
 if (pollTimer) clearInterval(pollTimer);
 if (importRetroIcon) importRetroIcon.className = 'p-button-icon p-button-icon-left fa-regular fa-triangle-exclamation';
@@ -1281,7 +1313,7 @@ self.showConfirmModal({
 title: 'Clear All Data', htmlMessage: 'This will permanently remove all historical daily data files. Are you sure?', confirmText: 'Clear All Data',
 onConfirm: async function() {
 clearBtn.disabled = true; clearBtn.textContent = 'Clearing...';
-try { await fetch(self.apiClearPath, { method: 'POST' }); } catch (err) {}
+try { await fetch(self.apiClearPath, { method: 'POST' }); } catch (err) { if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Clear data failed:', err && err.message ? err.message : err); }
 window.location.reload();
 }
 });

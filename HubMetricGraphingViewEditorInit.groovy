@@ -36,6 +36,7 @@ String getSubAppInitJs() {
             self.currentAnnotation = anyAnn ? 'true' : 'false';
             self.currentPreset = self.cfg.preset || 'month';
             self.currentGranularity = self.cfg.granularity || '60';
+            self.currentSmoothing = self.sanitizeSmoothing ? self.sanitizeSmoothing(self.cfg.smoothing || 'off') : (self.cfg.smoothing || 'off');
             self.currentYScale = self.cfg.yScale || 'adjusted';
             self.showTitles = String(self.cfg.showTitles !== 'false');
             self.showStats = String(self.cfg.showStats !== 'false');
@@ -74,11 +75,58 @@ String getSubAppInitJs() {
 
             if (window._rcMetricChildSpaCleanup) window._rcMetricChildSpaCleanup();
             var spaCleanups = [];
+            var cleanedUp = false;
             window._rcMetricChildSpaCleanup = function() {
+                if (cleanedUp) return;
+                cleanedUp = true;
+                self._pageUnloading = true;
+                if (self._progressiveRenderRaf) {
+                    try { cancelAnimationFrame(self._progressiveRenderRaf); } catch (eRaf) {}
+                    self._progressiveRenderRaf = null;
+                }
+                if (self._saveTimer) {
+                    clearTimeout(self._saveTimer);
+                    self._saveTimer = null;
+                }
+                if (window._rcMetricPollingTimer) {
+                    clearInterval(window._rcMetricPollingTimer);
+                    window._rcMetricPollingTimer = null;
+                }
+                if (window._rcMetricVisibilityHandler) {
+                    document.removeEventListener('visibilitychange', window._rcMetricVisibilityHandler);
+                    window._rcMetricVisibilityHandler = null;
+                }
+                if (self.chartInstances) {
+                    Object.keys(self.chartInstances).forEach(function(k) {
+                        try { if (self.chartInstances[k]) self.chartInstances[k].destroy(); } catch (eCh) {}
+                    });
+                    self.chartInstances = {};
+                }
+                ['_rcMetricHostObsCleanup', '_rcMetricResizeCleanup', '_rcMetricThemeCleanup', '_rcMetricHeightListenersCleanup', '_rcMetricChildMqlCleanup'].forEach(function(fnKey) {
+                    if (window[fnKey]) {
+                        try { window[fnKey](); } catch (eFn) {}
+                        window[fnKey] = null;
+                    }
+                });
+                document.querySelectorAll('body > .p-dropdown-panel').forEach(function(staleP) {
+                    if (!staleP._pvSelect || !staleP._pvSelect.isConnected) { try { staleP.remove(); } catch (eP) {} }
+                });
+                var backWrap = document.getElementById('rcBackToParentWrap');
+                if (backWrap) { try { backWrap.remove(); } catch (eBw) {} }
                 while (spaCleanups.length > 0) {
                     try { spaCleanups.pop()(); } catch (eCl) {}
                 }
             };
+            if (typeof MutationObserver !== 'undefined' && document.body) {
+                var unmountObs = new MutationObserver(function() {
+                    if (!document.getElementById('rcChildPageRoot')) {
+                        try { unmountObs.disconnect(); } catch (eUm) {}
+                        if (window._rcMetricChildSpaCleanup) window._rcMetricChildSpaCleanup();
+                    }
+                });
+                unmountObs.observe(document.body, { childList: true, subtree: true });
+                spaCleanups.push(function() { try { unmountObs.disconnect(); } catch (eUm2) {} });
+            }
 
             if (rememberAcc) {
                 subAppAccordions.forEach(function(item) {
@@ -100,7 +148,10 @@ String getSubAppInitJs() {
             var previewAcc = document.getElementById('previewAccordion');
             if (previewAcc) {
                 previewAcc.addEventListener('toggle', function() {
-                    if (previewAcc.open) self.renderAllCharts();
+                    if (previewAcc.open) {
+                        self.renderAllCharts();
+                        self.fetchLivePoint();
+                    }
                 });
             }
 
@@ -247,6 +298,8 @@ String getSubAppInitJs() {
             var gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
             var tickColor = isDark ? '#94a3b8' : '#6c757d';
             if (typeof Chart !== 'undefined') {
+                Chart.defaults.font.family = 'Roboto, Helvetica, Arial, sans-serif';
+                Chart.defaults.font.size = 12;
                 Chart.defaults.color = tickColor;
                 Chart.defaults.borderColor = gridColor;
             }
@@ -279,6 +332,8 @@ String getSubAppInitJs() {
             syncDateRangeState();
 
             document.getElementById('granularitySelector').value = self.currentGranularity;
+            var smEl = document.getElementById('smoothingSelector');
+            if (smEl) smEl.value = self.currentSmoothing || 'off';
             document.getElementById('yScaleSelector').value = self.currentYScale;
             document.getElementById('showTitlesSelector').value = self.showTitles;
             document.getElementById('showStatsSelector').value = self.showStats;
@@ -615,7 +670,8 @@ String getSubAppInitJs() {
             });
 
             var fieldMap = {
-                granularitySelector: function(v) { self.currentGranularity = v; },""" + "\n" + """                yScaleSelector: function(v) { self.currentYScale = v; },
+                granularitySelector: function(v) { self.currentGranularity = v; },
+                smoothingSelector: function(v) { self.currentSmoothing = self.sanitizeSmoothing ? self.sanitizeSmoothing(v) : v; },""" + "\n" + """                yScaleSelector: function(v) { self.currentYScale = v; },
                 showTitlesSelector: function(v) { self.showTitles = v; },
                 showStatsSelector: function(v) { self.showStats = v; },
                 syncScrubbingSelector: function(v) {
@@ -630,7 +686,9 @@ String getSubAppInitJs() {
                 if (el) {
                     el.addEventListener('change', function() {
                         fieldMap[id](el.value);
-                        if (id === 'zoomPanSelector' && self.enableZoomPan) {
+                        if (id === 'granularitySelector') {
+                            self.loadSelectedDateFiles();
+                        } else if (id === 'zoomPanSelector' && self.enableZoomPan) {
                             self.ensureZoomLibsLoaded(function() {
                                 self.renderAllCharts();
                             });
@@ -745,7 +803,7 @@ String getSubAppInitJs() {
                     if (self._urlsHydrated) self.renderUrls();
                 }
             } catch (err) {
-                if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Failed saving Graph configuration.');
+                if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Failed saving Graph configuration:', err && err.message ? err.message : err);
             } finally {
                 self._isSaving = false;
                 if (self._pendingSave) {
@@ -779,7 +837,7 @@ String getSharedChartEndpointConfigJs() {
             if (lower.indexOf('matter') !== -1 && lower.indexOf('off') !== -1) return 'matter_off';
             if (lower.indexOf('matter') !== -1 && lower.indexOf('on') !== -1) return 'matter_on';
             if (lower.indexOf('mode') === 0 || lower.indexOf('mode =') !== -1 || lower.indexOf('mode=') !== -1) {
-                var modeSlug = lower.replace(/^mode\\s*=?\\s*/, '').trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+\$/g, '');
+                var modeSlug = lower.replace(/^mode\\s*=?\\s*/, '').trim().replace(/[^a-z0-9\u00C0-\u024F]+/g, '_').replace(/^_+|_+\$/g, '');
                 if (modeSlug && this.annotationCatalog && this.annotationCatalog['mode_' + modeSlug]) {
                     return 'mode_' + modeSlug;
                 }
@@ -965,6 +1023,10 @@ String getSharedChartEndpointConfigJs() {
             if (n > 10) return 10;
             return n;
         },
+        sanitizeSmoothing: function(raw) {
+            var s = String(raw || 'off').trim().toLowerCase();
+            return (s === 'light' || s === 'medium' || s === 'high') ? s : 'off';
+        },
         applyEndpointConfigOrParams: function(defaultMetrics) {
             var params = new URLSearchParams(window.location.search);
             var cfg = this.savedConfig;
@@ -972,6 +1034,7 @@ String getSharedChartEndpointConfigJs() {
                 this.activeMetrics = Array.isArray(cfg.metrics) ? cfg.metrics : String(cfg.metrics !== undefined ? cfg.metrics : (defaultMetrics || '')).split(',').filter(Boolean);
                 this.currentPreset = cfg.preset || 'month';
                 this.currentGranularity = cfg.granularity || '60';
+                this.currentSmoothing = this.sanitizeSmoothing(cfg.smoothing || 'off');
                 this.currentYScale = cfg.yScale || 'adjusted';
                 this.currentAnnotation = cfg.annotation || 'true';
                 this.showTitles = cfg.showTitles || 'true';
@@ -992,6 +1055,7 @@ String getSharedChartEndpointConfigJs() {
                 this.activeMetrics = (params.has('metrics') ? params.get('metrics') : (defaultMetrics || '')).split(',').filter(Boolean);
                 this.currentPreset = params.get('preset') || 'month';
                 this.currentGranularity = params.get('granularity') || '60';
+                this.currentSmoothing = this.sanitizeSmoothing(params.get('smoothing') || 'off');
                 this.currentYScale = params.get('yScale') || 'adjusted';
                 this.currentAnnotation = params.get('annotation') || 'true';
                 this.showTitles = params.get('showTitles') || 'true';

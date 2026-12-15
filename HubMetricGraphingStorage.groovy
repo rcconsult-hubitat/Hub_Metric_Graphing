@@ -20,14 +20,15 @@ Boolean writeHubFileDirect(String fileName, byte[] fileBytes, Boolean logWrite =
         if (fileName.endsWith(".json") && !fileName.endsWith(".json.gz") && fileBytes != null) {
             MEMORY_CACHE.put("activeDayFileBytes", [fileName: fileName, bytes: fileBytes])
         }
-        MEMORY_CACHE.remove("storageSizeMb")
-        Map cachedFiles = MEMORY_CACHE.get("hubFileNames")
-        if (cachedFiles?.data instanceof List) {
-            List<String> list = new ArrayList<String>((List<String>) cachedFiles.data)
-            if (!list.contains(fileName)) {
-                list << fileName
-                MEMORY_CACHE.put("hubFileNames", [time: cachedFiles.time ?: now(), data: list])
-                state.cachedHubFiles = list
+        if (isMetricFilename(fileName)) {
+            Map cachedFiles = MEMORY_CACHE.get("hubFileNames")
+            if (cachedFiles?.data instanceof List) {
+                List<String> list = new ArrayList<String>((List<String>) cachedFiles.data)
+                if (!list.contains(fileName)) {
+                    list << fileName
+                    MEMORY_CACHE.put("hubFileNames", [time: cachedFiles.time ?: now(), data: list])
+                    state.cachedHubFiles = list
+                }
             }
         }
         if (logWrite) {
@@ -63,7 +64,10 @@ Boolean appendHubFileDirect(String fileName, byte[] newEntryBytes) {
         } else {
             try {
                 existingBytes = downloadHubFile(fileName)
-            } catch (Exception ignored) {}
+            } catch (java.nio.file.NoSuchFileException ignored) {
+            } catch (Exception dlEx) {
+                warnLog("appendHubFileDirect read failed for ${sanitizeFilenameForLog(fileName)}: ${dlEx.message}")
+            }
         }
 
         int initialCap = (existingBytes != null ? existingBytes.length : 0) + newEntryBytes.length + 2
@@ -165,8 +169,10 @@ void deleteHubFileDirect(String fileName) {
             }
         }
         debugLog("deleteHubFileDirect: Deleted ${fileName}")
+    } catch (java.nio.file.NoSuchFileException ignored) {
+        debugLog("deleteHubFileDirect: File already absent (${sanitizeFilenameForLog(fileName)})")
     } catch (Exception e) {
-        debugLog("deleteHubFileDirect failed for ${fileName}: ${e.message}")
+        warnLog("deleteHubFileDirect failed for ${sanitizeFilenameForLog(fileName)}: ${e.message}")
     }
 }
 
@@ -175,14 +181,17 @@ List<String> getActualHubFiles(Boolean forceRefresh = false) {
     if (!forceRefresh) {
         Map cachedFiles = MEMORY_CACHE.get("hubFileNames")
         if (cachedFiles != null && (nowTime - (cachedFiles.time as Long)) < 3600000L && cachedFiles.data instanceof List) {
-            return new ArrayList<String>((List<String>) cachedFiles.data)
+            return new ArrayList<String>(((List<String>) cachedFiles.data).findAll { isMetricFilename(it?.toString()) })
         }
         if (state.cachedHubFiles instanceof List && !((List) state.cachedHubFiles).isEmpty()) {
-            List<String> restored = new ArrayList<String>((List<String>) state.cachedHubFiles)
+            List<String> restored = new ArrayList<String>(((List) state.cachedHubFiles).collect { it?.toString() }.findAll { isMetricFilename(it) })
             TimeZone tz = location.timeZone ?: TimeZone.getDefault()
             String todayRaw = "rc_hub_metrics_${new Date(nowTime).format('yyyy-MM-dd', tz)}.json"
             if (!restored.contains(todayRaw)) {
                 restored << todayRaw
+            }
+            if (restored.size() != ((List) state.cachedHubFiles).size()) {
+                state.cachedHubFiles = restored
             }
             MEMORY_CACHE.put("hubFileNames", [time: nowTime, data: restored])
             return restored
@@ -194,14 +203,15 @@ List<String> getActualHubFiles(Boolean forceRefresh = false) {
         List hubFileList = getHubFiles()
         if (hubFileList && hubFileList instanceof List) {
             hubFileList.each { f ->
-                if (f) {
-                    if (f.name && isSafeFilename(f.name.toString())) {
-                        fileNames << f.name.toString()
-                    }
-                    if (f.size != null) {
-                        String sStr = f.size.toString().trim()
-                        if (sStr.isNumber()) {
-                            totalBytes += sStr.toLong()
+                if (f && f.name) {
+                    String fName = f.name.toString()
+                    if (isMetricFilename(fName)) {
+                        fileNames << fName
+                        if (f.size != null) {
+                            String sStr = f.size.toString().trim()
+                            if (sStr.isNumber()) {
+                                totalBytes += sStr.toLong()
+                            }
                         }
                     }
                 }
@@ -285,7 +295,7 @@ Double calculateStorageSizeMb() {
         if (hubFileList && hubFileList instanceof List) {
             long totalBytes = 0L
             hubFileList.each { f ->
-                if (f && f.size != null) {
+                if (f && f.name && isMetricFilename(f.name.toString()) && f.size != null) {
                     String sStr = f.size.toString().trim()
                     if (sStr.isNumber()) {
                         totalBytes += sStr.toLong()
@@ -395,6 +405,10 @@ Double recalculateWeeklyStorageKb() {
         if (hubFileList instanceof List) {
             hubFileList.each { f ->
                 if (!f) return
+                String fName = f.name?.toString()
+                if (!fName) return
+                java.util.regex.Matcher m = (fName =~ METRIC_FILE_PATTERN)
+                if (!m.matches()) return
                 long sz = 0L
                 if (f.size != null) {
                     String sStr = f.size.toString().trim()
@@ -403,10 +417,6 @@ Double recalculateWeeklyStorageKb() {
                         totalHubBytes += sz
                     }
                 }
-                String fName = f.name?.toString()
-                if (!fName) return
-                java.util.regex.Matcher m = (fName =~ METRIC_FILE_PATTERN)
-                if (!m.matches()) return
                 String dateStr = m.group(1)
                 if (!dateStr || dateStr >= todayStr) return
 
@@ -484,8 +494,10 @@ void nightlyGzipCleanup() {
                     byte[] rawBytes = null
                     try {
                         rawBytes = downloadHubFile(fName)
+                    } catch (java.nio.file.NoSuchFileException ignored) {
+                        debugLog("nightlyGzipCleanup: File already absent (${fName})")
                     } catch (Exception dlEx) {
-                        debugLog("nightlyGzipCleanup: Skipped missing or unreadable file ${fName}: ${dlEx.message}")
+                        warnLog("nightlyGzipCleanup: Failed reading ${fName}: ${dlEx.message}")
                     }
                     if (rawBytes != null && rawBytes.length > 0) {
                         byte[] payloadBytes = rawBytes
@@ -562,17 +574,17 @@ void clearAllDataFiles() {
 
 def handleApiClear() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
     def reqData = null
     try { reqData = request.JSON } catch (Exception ignored) {}
     String edKey = (params.editor_key ?: (reqData instanceof Map ? reqData.editor_key : null)) as String
     if (!isParentEditorKeyValid(edKey)) {
         warnLog("Rejected forbidden /api/clear request (invalid or missing editor_key).")
-        return render(status: 403, text: "Forbidden")
+        return render(status: 403, contentType: "text/plain; charset=utf-8", text: "Forbidden")
     }
     clearAllDataFiles()
-    return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: true, dataRevision: getDataRevision()]))
+    return render(contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: true, dataRevision: getDataRevision()]))
 }
 
 String readMetricFileTextForDate(String dateStr) {
@@ -601,14 +613,20 @@ String readMetricFileTextForDate(String dateStr) {
             byte[] rawBytes = null
             try {
                 rawBytes = downloadHubFile(rawName)
-            } catch (Exception ignored) {}
+            } catch (java.nio.file.NoSuchFileException ignored) {
+            } catch (Exception rawEx) {
+                warnLog("readMetricFileTextForDate failed reading ${rawName}: ${rawEx.message}")
+            }
             if (rawBytes != null && rawBytes.length > 0) {
                 content = new String(rawBytes, "UTF-8")
             } else {
                 byte[] gzBytes = null
                 try {
                     gzBytes = downloadHubFile(gzName)
-                } catch (Exception ignored) {}
+                } catch (java.nio.file.NoSuchFileException ignored) {
+                } catch (Exception gzEx) {
+                    warnLog("readMetricFileTextForDate failed reading ${gzName}: ${gzEx.message}")
+                }
                 if (gzBytes != null && gzBytes.length > 0) {
                     byte[] decompressed = gzipDecompressBytes(gzBytes)
                     if (decompressed != null && decompressed.length > 0) {
@@ -752,7 +770,7 @@ String readMetricFileResponseText(String dateStr, def rawSince = null, def rawGr
 
 def handleApiGetMetricFile() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
     String dateStr = (params.date ?: "").toString().trim()
     if (!dateStr && params.name) {
@@ -782,10 +800,13 @@ Map buildMetricFilesBatchPayload(def rawFrom, def rawTo, def rawDates, def rawTo
         if (!(granMin in [5, 15, 60])) granMin = 1
     }
     List<String> targetDates = []
-    String datesCsv = (rawDates ?: "").toString().trim()
+    String rawDatesStr = (rawDates ?: "").toString().trim()
+    String datesCsv = (rawDatesStr.length() > 1200) ? rawDatesStr.substring(0, 1200) : rawDatesStr
     if (datesCsv) {
-        datesCsv.split(",").each { String tok ->
-            String d = tok.trim()
+        String[] rawTokens = datesCsv.split(",")
+        int maxToks = Math.min(rawTokens.length, 100)
+        for (int ti = 0; ti < maxToks; ti++) {
+            String d = rawTokens[ti].trim()
             if ((d ==~ ISO_DATE_ONLY_PATTERN) && !targetDates.contains(d)) {
                 targetDates << d
             }
@@ -834,7 +855,7 @@ Map buildMetricFilesBatchPayload(def rawFrom, def rawTo, def rawDates, def rawTo
 
 def handleApiGetMetricFilesBatch() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
     Map payload = buildMetricFilesBatchPayload(params.from, params.to, params.dates, params.todaySinceEpoch, params.granularity)
     Boolean isImm = (payload.immutable == true)
@@ -846,7 +867,7 @@ def handleApiGetMetricFilesBatch() {
 
 def handleApiStaticAsset() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
     String k = (params.k ?: "").toString().trim()
     Map<String, String> immHeaders = ["Cache-Control": "private, max-age=31536000, immutable"]
@@ -862,14 +883,14 @@ def handleApiStaticAsset() {
     if (k == "config_js") {
         return render(contentType: "application/javascript; charset=utf-8", headers: immHeaders, data: getConfigPageBundleJs())
     }
-    return render(status: 404, text: "Not found")
+    return render(status: 404, contentType: "text/plain; charset=utf-8", text: "Not found")
 }
 
 def handleApiGetLiveMetrics() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
     }
-    return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson(getLiveMetricSnapshotMap()))
+    return render(contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson(getLiveMetricSnapshotMap()))
 }
 
 Number compactMetricNum(def rawVal, int decimals) {
@@ -1075,27 +1096,38 @@ String buildColumnarDeltaJson(List<Map> records) {
 
 def handleApiUploadMetricFile() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
-        return render(status: 401, text: "Unauthorized")
+        return render(status: 401, contentType: "text/plain; charset=utf-8", text: "Unauthorized")
+    }
+    Map reqData = null
+    Boolean jsonMalformed = false
+    try {
+        def parsed = request?.JSON
+        if (parsed instanceof Map) reqData = (Map) parsed
+    } catch (Exception ex) {
+        jsonMalformed = true
+        debugLog("Malformed JSON on /api/uploadMetricFile: ${ex.message}")
+    }
+    String edKey = (params.editor_key ?: reqData?.editor_key) as String
+    if (!isParentEditorKeyValid(edKey)) {
+        warnLog("Rejected forbidden /api/uploadMetricFile request (invalid or missing editor_key).")
+        return render(status: 403, contentType: "application/json; charset=utf-8", data: '{"success":false,"error":"Forbidden"}')
+    }
+    if (jsonMalformed) {
+        return render(status: 400, contentType: "application/json; charset=utf-8", data: '{"success":false,"error":"Malformed JSON request body."}')
     }
     try {
         flushWriteBuffer()
-        def reqData = request.JSON
-        String edKey = (params.editor_key ?: (reqData instanceof Map ? reqData.editor_key : null)) as String
-        if (!isParentEditorKeyValid(edKey)) {
-            warnLog("Rejected forbidden /api/uploadMetricFile request (invalid or missing editor_key).")
-            return render(status: 403, contentType: "application/json", data: '{"success":false,"error":"Forbidden"}')
-        }
         String fName = reqData?.name as String
         String fContent = reqData?.content as String
 
         if (!isMetricFilename(fName) || fContent == null || fContent.length() > 10485760) {
             warnLog("Rejected upload for invalid filename or oversized payload: ${sanitizeFilenameForLog(fName)}")
-            return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Invalid metric file or size limit exceeded"]))
+            return render(status: 400, contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: false, error: "Invalid metric file or size limit exceeded"]))
         }
 
         List<Map> records = parseMetricRecordsFromText(fContent, false)
         if (!records || records.isEmpty()) {
-            return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "No valid metric records in payload"]))
+            return render(status: 400, contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: false, error: "No valid metric records in payload"]))
         }
 
         Boolean ok = false
@@ -1150,11 +1182,11 @@ def handleApiUploadMetricFile() {
             }
             debugLog("handleApiUploadMetricFile: Imported ${records.size()} record(s) for ${dateStr} (success: ${ok})")
         }
-        return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: ok, dataRevision: getDataRevision()]))
+        return render(contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: ok, dataRevision: getDataRevision()]))
     } catch (Exception e) {
         errorLog("handleApiUploadMetricFile exception: ${e.message}")
     }
-    return render(status: 400, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false]))
+    return render(status: 400, contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: false]))
 }
 
 Boolean saveMetricRecordsForDate(String dateStr, List<Map> records, String todayStr) {
@@ -1415,7 +1447,7 @@ Map importHistoricalEventsRetroactively() {
             updateBackfillStatus([
                 running      : false,
                 phase        : "done",
-                message      : "✓ Up to date (0 events added)",
+                message      : "Up to date (0 events added)",
                 importedCount: 0,
                 daysUpdated  : 0
             ])
@@ -1541,8 +1573,8 @@ Map importHistoricalEventsRetroactively() {
             recalculateWeeklyStorageKb()
         }
         String doneMsg = (importedCount > 0)
-            ? "✓ Backfilled ${importedCount} ${importedCount == 1 ? 'event' : 'events'} (${daysUpdated} ${daysUpdated == 1 ? 'day' : 'days'})"
-            : "✓ Up to date (0 events added)"
+            ? "Backfilled ${importedCount} ${importedCount == 1 ? 'event' : 'events'} (${daysUpdated} ${daysUpdated == 1 ? 'day' : 'days'})"
+            : "Up to date (0 events added)"
         updateBackfillStatus([
             running      : false,
             phase        : "done",
@@ -1571,18 +1603,18 @@ Map importHistoricalEventsRetroactively() {
 def handleApiImportHistoricalEvents() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
         warnLog("Rejected unauthorized request to /api/importHistoricalEvents.")
-        return render(status: 401, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Unauthorized (invalid access token)."]))
+        return render(status: 401, contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: false, error: "Unauthorized (invalid access token)."]))
     }
     def reqData = null
     try { reqData = request.JSON } catch (Exception ignored) {}
     String edKey = (params.editor_key ?: (reqData instanceof Map ? reqData.editor_key : null)) as String
     if (!isParentEditorKeyValid(edKey)) {
         warnLog("Rejected forbidden request to /api/importHistoricalEvents (invalid or missing editor_key).")
-        return render(status: 403, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Forbidden"]))
+        return render(status: 403, contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: false, error: "Forbidden"]))
     }
     try {
         Map res = importHistoricalEventsRetroactively()
-        return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson([
+        return render(contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([
             success            : true,
             importedCount      : (res.importedCount ?: 0),
             daysUpdated        : (res.daysUpdated ?: 0),
@@ -1594,17 +1626,17 @@ def handleApiImportHistoricalEvents() {
     } catch (Exception e) {
         String errMsg = "${e.class?.simpleName ?: 'Exception'}: ${e.message ?: e.toString()}"
         errorLog("handleApiImportHistoricalEvents error: ${errMsg}")
-        return render(status: 500, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Failed to backfill historical events. Check Hubitat Logs for details."]))
+        return render(status: 500, contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: false, error: "Failed to backfill historical events. Check Hubitat Logs for details."]))
     }
 }
 
 def handleApiImportHistoricalEventsStatus() {
     if (!isConstantTimeTokenValid(params.access_token as String)) {
         warnLog("Rejected unauthorized request to /api/importHistoricalEventsStatus.")
-        return render(status: 401, contentType: "application/json", data: groovy.json.JsonOutput.toJson([success: false, error: "Unauthorized"]))
+        return render(status: 401, contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson([success: false, error: "Unauthorized"]))
     }
     Map st = BACKFILL_STATUS.get((app?.id ?: 0).toString()) ?: [running: false, phase: "idle", message: "", importedCount: 0, daysUpdated: 0]
     Map resp = new LinkedHashMap(st)
     resp.success = true
-    return render(contentType: "application/json", data: groovy.json.JsonOutput.toJson(resp))
+    return render(contentType: "application/json; charset=utf-8", data: groovy.json.JsonOutput.toJson(resp))
 }

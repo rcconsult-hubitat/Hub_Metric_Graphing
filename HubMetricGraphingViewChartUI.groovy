@@ -146,9 +146,52 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             self._rawEventsCacheData = rawEvents;
             return rawEvents;
         },
+        smoothMetricValues: function(rawArr) {
+            var mode = this.sanitizeSmoothing ? this.sanitizeSmoothing(this.currentSmoothing) : String(this.currentSmoothing || 'off');
+            if (mode === 'off' || !Array.isArray(rawArr) || rawArr.length < 3) return rawArr;
+            var granMin = Math.max(parseInt(this.currentGranularity, 10) || 1, 1);
+            var medRadius = 1, avgRadius = 1;
+            if (mode === 'light') { medRadius = Math.max(1, Math.round(3 / granMin)); avgRadius = Math.max(1, Math.round(3 / granMin)); }
+            else if (mode === 'medium') { medRadius = Math.max(2, Math.round(7 / granMin)); avgRadius = Math.max(2, Math.round(7 / granMin)); }
+            else if (mode === 'high') { medRadius = Math.max(3, Math.round(15 / granMin)); avgRadius = Math.max(4, Math.round(22 / granMin)); }
+            var n = rawArr.length, despiked = new Array(n), winBuf = new Array((medRadius * 2) + 1);
+            for (var i = 0; i < n; i++) {
+                var v = rawArr[i];
+                if (v === null || v === undefined || isNaN(v)) { despiked[i] = null; continue; }
+                var lo = Math.max(0, i - medRadius), hi = Math.min(n - 1, i + medRadius), cnt = 0;
+                for (var j = lo; j <= hi; j++) {
+                    var wv = rawArr[j];
+                    if (wv !== null && wv !== undefined && !isNaN(wv)) {
+                        var numW = Number(wv), ins = cnt;
+                        while (ins > 0 && winBuf[ins - 1] > numW) { winBuf[ins] = winBuf[ins - 1]; ins--; }
+                        winBuf[ins] = numW; cnt++;
+                    }
+                }
+                if (cnt === 0) despiked[i] = Number(v);
+                else if ((cnt % 2) === 1) despiked[i] = winBuf[(cnt - 1) >> 1];
+                else { var mid = cnt >> 1; despiked[i] = (winBuf[mid - 1] + winBuf[mid]) * 0.5; }
+            }
+            function centeredBoxcar(src, radius) {
+                var out = new Array(n), sum = 0, count = 0, initEnd = Math.min(n - 1, radius);
+                for (var k = 0; k <= initEnd; k++) { if (src[k] !== null) { sum += src[k]; count++; } }
+                for (var idx = 0; idx < n; idx++) {
+                    var nextAdd = idx + radius;
+                    if (idx > 0 && nextAdd < n && src[nextAdd] !== null) { sum += src[nextAdd]; count++; }
+                    var prevRem = idx - radius - 1;
+                    if (prevRem >= 0 && src[prevRem] !== null) { sum -= src[prevRem]; count--; }
+                    if (count <= 0) { sum = 0; out[idx] = null; }
+                    else out[idx] = (src[idx] === null) ? null : (sum / count);
+                }
+                return out;
+            }
+            var pass1 = centeredBoxcar(despiked, avgRadius), pass2 = centeredBoxcar(pass1, avgRadius);
+            for (var r = 0; r < n; r++) { if (pass2[r] !== null) pass2[r] = Math.round(pass2[r] * 100) / 100; }
+            return pass2;
+        },
         getPreparedMetricSeries: function(k) {
             var self = this;
             var gran = String(self.currentGranularity || '60');
+            var smoothingMode = self.sanitizeSmoothing ? self.sanitizeSmoothing(self.currentSmoothing) : 'off';
             var rawPts = self.loadedDataPoints || [];
             var rawLen = rawPts.length;
             var firstEp = rawLen > 0 ? (rawPts[0].epoch || 0) : 0;
@@ -157,7 +200,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             var lastVal = (lastPt && lastPt[k] !== undefined && lastPt[k] !== null) ? String(lastPt[k]) : '';
             var scaleTag = (k === 'temp' && self.isFahrenheitScale && self.isFahrenheitScale()) ? 'F' : 'C';
             var tfTag = String(self.hubTimeFormat || window._rcHubTimeFormat || '24');
-            var cacheSig = gran + '|' + scaleTag + '|' + tfTag + '|' + rawLen + '|' + firstEp + '|' + lastEp + '|' + lastVal;
+            var cacheSig = gran + '|' + smoothingMode + '|' + scaleTag + '|' + tfTag + '|' + rawLen + '|' + firstEp + '|' + lastEp + '|' + lastVal;
             if (!self._seriesCache) self._seriesCache = {};
             var hit = self._seriesCache[k];
             if (hit && hit.sig === cacheSig) {
@@ -181,11 +224,12 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 sumVal += numV;
             }
             var avgVal = wLen > 0 ? (sumVal / wLen) : null;
+            var seriesValues = (smoothingMode !== 'off' && self.smoothMetricValues) ? self.smoothMetricValues(allRawValues) : allRawValues;
             var labels, plotValues, finalRenderedPoints;
             if (wLen > 1000) {
                 var structuredData = new Array(wLen);
                 for (var s = 0; s < wLen; s++) {
-                    structuredData[s] = { x: s, y: allRawValues[s], rawTime: workingPoints[s].time, epoch: workingPoints[s].epoch };
+                    structuredData[s] = { x: s, y: seriesValues[s], rawTime: workingPoints[s].time, epoch: workingPoints[s].epoch };
                 }
                 var decimated = self.lttbDownsample(structuredData, 1000);
                 labels = decimated.map(function(d) { return d.rawTime || ''; });
@@ -193,11 +237,12 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 finalRenderedPoints = decimated;
             } else {
                 labels = workingPoints.map(function(d) { return d.time || ''; });
-                plotValues = allRawValues;
+                plotValues = seriesValues;
                 finalRenderedPoints = workingPoints;
             }
             var entry = {
                 sig: cacheSig,
+                smoothingMode: smoothingMode,
                 allRawValues: allRawValues,
                 maxVal: maxVal,
                 minVal: minVal,
@@ -276,7 +321,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             }
             if (lower.slice(-3) === 'rem' || lower.slice(-2) === 'em') {
                 var emNum = Math.max(1, parseFloat(lower) || 20);
-                targetPx = Math.max(100, Math.round(emNum * 16));
+                targetPx = Math.max(100, Math.round(emNum * 14));
                 return { px: targetPx, style: 'height:' + targetPx + 'px; max-height:' + targetPx + 'px;', raw: hVal };
             }
             targetPx = Math.max(100, Math.min(10000, Math.round(parseFloat(lower) || 320)));
@@ -330,7 +375,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 self._annMeasureCtx = document.createElement('canvas').getContext('2d');
             }
             var measurer = self._annMeasureCtx;
-            measurer.font = '600 10px system-ui, -apple-system, sans-serif';
+            measurer.font = '600 11px Roboto, Helvetica, Arial, sans-serif';
 
             var annotations = {};
             var tierRightEdges = [];
@@ -382,7 +427,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                         yAdjust: -6 - (chosenTier * 22),
                         backgroundColor: 'rgba(52, 64, 84, 0.88)',
                         color: '#ffffff',
-                        font: { size: 10, weight: '600' },
+                        font: { family: 'Roboto, Helvetica, Arial, sans-serif', size: 11, weight: '600' },
                         padding: 4
                     }
                 };
@@ -498,7 +543,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
         },
         renderAllCharts: function() {
             var self = this;
-            if (!window._rcChartLibsReady || typeof Chart === 'undefined' || self._isLoadingFiles) {
+            if (!window._rcMetricChartLibsReady || typeof Chart === 'undefined' || self._isLoadingFiles) {
                 return;
             }
             var renderToken = (self._chartRenderToken = (self._chartRenderToken || 0) + 1);
@@ -579,18 +624,23 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                 self.chartInstances = {};
 
                 var html = '';
-                var statBadgeCls = 'p-tag p-component surface-ground border-1 surface-border text-color font-normal gap-1';
+                var statBadgeCls = 'rc-meta-pill';
                 var isPreviewEditor = Boolean(!${isStandalone} && self.metricOrder && self.metricVisibility);
                 active.forEach(function(k) {
                     var defaultLabel = self.metricOptions[k] || k;
                     var rawDisplayLabel = (self.metricCustomLabels && self.metricCustomLabels[k] !== undefined && self.metricCustomLabels[k].trim() !== '') ? self.metricCustomLabels[k] : defaultLabel;
                     var displayLabel = escapeHtml(rawDisplayLabel);
                     var iconClass = self.getDefaultIcon(k);
-                    var dragHandleHtml = isPreviewEditor ? '<span class="chart-card-drag-handle" title="Drag to reorder graph" aria-label="Drag to reorder graph">⠿</span>' : '';
+                    var dragHandleHtml = isPreviewEditor ? '<span class="chart-card-drag-handle" title="Drag to reorder graph" aria-label="Drag to reorder graph"><i class="fa-regular fa-grip-dots-vertical" aria-hidden="true"></i></span>' : '';
                     var headerHtml = '<div class="chart-card-header" id="headerWrap_' + k + '" style="' + (displayTitles ? '' : 'display:none;') + '"><i class="fa-regular ' + iconClass + ' text-600"></i><span id="titleText_' + k + '">' + displayLabel + '</span></div>';
-                    var resetBtn = self.enableZoomPan ? '<button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap btn-reset-zoom" onclick="window.DashboardApp ? window.DashboardApp.resetChartZoom(\\'' + k + '\\', event) : DashboardApp.resetChartZoom(\\'' + k + '\\', event)"><span class="p-button-icon p-button-icon-left fa-regular fa-rotate-left"></span><span class="p-button-label">Reset Zoom</span></button>' : '';""" + "\n" + """                    html += '<div class="${containerClass}" data-metric="' + k + '" style="margin-bottom:' + (isGrid ? '0' : '1rem') + ';">' + dragHandleHtml + headerHtml + '<div class="rc-chart-canvas-wrap" style="' + customHeightStyle + '"><canvas id="${canvasPrefix}' + k + '"></canvas></div><div class="rc-chart-footer"><div>' + resetBtn + '</div><div class="rc-chart-badges" style="' + (displayBadges ? '' : 'display:none;') + '"><span class="' + statBadgeCls + '"><span>Max:</span><strong id="badgeMax_' + k + '">--</strong></span><span class="' + statBadgeCls + '"><span>Min:</span><strong id="badgeMin_' + k + '">--</strong></span><span class="' + statBadgeCls + '"><span>Avg:</span><strong id="badgeAvg_' + k + '">--</strong></span></div></div></div>';
+                    var resetBtn = self.enableZoomPan ? '<button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap btn-reset-zoom" data-reset-metric="' + escapeHtml(k) + '"><span class="p-button-icon p-button-icon-left fa-regular fa-rotate-left"></span><span class="p-button-label">Reset Zoom</span></button>' : '';""" + "\n" + """                    html += '<div class="${containerClass}" data-metric="' + k + '" style="margin-bottom:' + (isGrid ? '0' : '1rem') + ';">' + dragHandleHtml + headerHtml + '<div class="rc-chart-canvas-wrap" style="' + customHeightStyle + '"><canvas id="${canvasPrefix}' + k + '"></canvas></div><div class="rc-chart-footer"><div>' + resetBtn + '</div><div class="rc-chart-badges" style="' + (displayBadges ? '' : 'display:none;') + '"><span class="' + statBadgeCls + '"><span>Max:</span><strong id="badgeMax_' + k + '">--</strong></span><span class="' + statBadgeCls + '"><span>Min:</span><strong id="badgeMin_' + k + '">--</strong></span><span class="' + statBadgeCls + '"><span>Avg:</span><strong id="badgeAvg_' + k + '">--</strong></span></div></div></div>';
                 });
                 container.innerHTML = html;
+                container.querySelectorAll('.btn-reset-zoom[data-reset-metric]').forEach(function(rzBtn) {
+                    rzBtn.addEventListener('click', function(ev) {
+                        self.resetChartZoom(rzBtn.getAttribute('data-reset-metric'), ev);
+                    });
+                });
                 if (isPreviewEditor && self.setupPreviewCardDragReorder) {
                     self.setupPreviewCardDragReorder(container);
                 }
@@ -762,10 +812,13 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                         existingChart.data.datasets[0].data = plotValues;
                         existingChart._lastSeriesSig = prep.sig;
                     }
+                    var smMode1 = prep.smoothingMode || 'off';
+                    var lineTens1 = (smMode1 === 'high') ? 0.35 : ((smMode1 === 'medium') ? 0.3 : ((smMode1 === 'light') ? 0.25 : (isDense ? 0 : 0.2)));
                     existingChart.data.datasets[0].label = rawDisplayLabel;
                     existingChart.data.datasets[0].borderColor = meta.color;
                     existingChart.data.datasets[0].backgroundColor = meta.bg;
-                    existingChart.data.datasets[0].tension = isDense ? 0 : 0.2;
+                    existingChart.data.datasets[0].tension = lineTens1;
+                    existingChart.data.datasets[0].cubicInterpolationMode = (smMode1 !== 'off') ? 'monotone' : 'default';
                     existingChart.data.datasets[0].pointRadius = isDense ? 0 : 3;
                     existingChart.options.scales.x = Object.assign(existingChart.options.scales.x || {}, {
                         type: 'category',
@@ -820,7 +873,8 @@ String getDashboardChartJs(Boolean isStandalone = false) {
                                 borderColor: meta.color,
                                 backgroundColor: meta.bg,
                                 fill: true,
-                                tension: isDense ? 0 : 0.2,
+                                tension: (prep.smoothingMode === 'high') ? 0.35 : ((prep.smoothingMode === 'medium') ? 0.3 : ((prep.smoothingMode === 'light') ? 0.25 : (isDense ? 0 : 0.2))),
+                                cubicInterpolationMode: (prep.smoothingMode && prep.smoothingMode !== 'off') ? 'monotone' : 'default',
                                 pointRadius: isDense ? 0 : 3,
                                 pointHoverRadius: 5
                             }]
@@ -889,6 +943,11 @@ String getDashboardChartJs(Boolean isStandalone = false) {
             var chunkSize = Math.max(3, colsCount);
             var pumpDeferred = function() {
                 if (self._chartRenderToken !== renderToken) return;
+                var liveContainer = document.getElementById('${renderTargetContainer}');
+                if (!liveContainer || !liveContainer.isConnected) {
+                    self._progressiveRenderRaf = null;
+                    return;
+                }
                 var count = 0;
                 while (deferredKeys.length > 0 && count < chunkSize) {
                     renderSingleMetricChart(deferredKeys.shift());
@@ -949,7 +1008,7 @@ String getChildStandaloneBundleJs() {
                         this.startLivePolling();
                         this.setupVisibilityListener();
                         var fsResizeTimer = null;
-                        if (window._rcStandaloneResizeCleanup) window._rcStandaloneResizeCleanup();
+                        if (window._rcMetricStandaloneResizeCleanup) window._rcMetricStandaloneResizeCleanup();
                         var onFsResize = function() {
                             if (fsResizeTimer) clearTimeout(fsResizeTimer);
                             fsResizeTimer = setTimeout(function() {
@@ -958,7 +1017,7 @@ String getChildStandaloneBundleJs() {
                             }, 100);
                         };
                         window.addEventListener('resize', onFsResize);
-                        window._rcStandaloneResizeCleanup = function() {
+                        window._rcMetricStandaloneResizeCleanup = function() {
                             if (fsResizeTimer) clearTimeout(fsResizeTimer);
                             window.removeEventListener('resize', onFsResize);
                         };
@@ -975,7 +1034,7 @@ String getChildStandaloneBundleJs() {
                 StandaloneApp.init();
                 var initLibs = [
                     'https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js',
-                    'https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js'
+                    'https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-annotation/3.0.1/chartjs-plugin-annotation.min.js'
                 ];
                 if (StandaloneApp.enableZoomPan) {
                     initLibs.push(
@@ -984,6 +1043,13 @@ String getChildStandaloneBundleJs() {
                     );
                 }
                 loadScriptChain(initLibs, function() {
+                    if (typeof Chart !== 'undefined') {
+                        Chart.defaults.font.family = 'Roboto, Helvetica, Arial, sans-serif';
+                        Chart.defaults.font.size = 12;
+                        var isDk = (document.documentElement.getAttribute('data-theme') === 'dark');
+                        Chart.defaults.color = isDk ? '#94a3b8' : '#6c757d';
+                        Chart.defaults.borderColor = isDk ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
+                    }
                     StandaloneApp.renderAllCharts();
                 });
         };"""))
@@ -1011,7 +1077,7 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
     String apiFilesBatchPath = "/apps/api/${childIdStr}/api/filesBatch?access_token=${tokenEnc}"
     String apiLivePath = "/apps/api/${childIdStr}/api/live?access_token=${tokenEnc}"
 
-    String bootJson = groovy.json.JsonOutput.toJson([
+    String bootJson = safeInlineJson([
         parentId          : (boot.parentId ?: "").toString(),
         hubTimeZone       : hubTz,
         hubTempScale      : hubTempScale,
@@ -1028,13 +1094,16 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
         pendingLines      : pendingLines,
         savedConfig       : (savedConfigMap ?: [:]),
         collectionDisabled: collectionDisabled
-    ]).replaceAll("(?i)</script", "<\\\\/script")
+    ])
 
-    String parentStaticVer = (boot.staticVersion ?: "v77").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v82").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricStandalone_${CHILD_STATIC_VERSION}"
-    String relCssUrl = "api/asset?k=child_css&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&access_token=${tokenEnc}"
-    String relJsUrl = "api/asset?k=standalone_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
+    String relCssUrl = "/apps/api/${childIdStr}/api/asset?k=child_css&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&access_token=${tokenEnc}"
+    String relJsUrl = "/apps/api/${childIdStr}/api/asset?k=standalone_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
+    String reqTheme = ((savedConfigMap?.theme?.toString() ?: params?.theme?.toString() ?: "").trim().toLowerCase())
+    String safeReqTheme = (reqTheme == "dark" || reqTheme == "light") ? reqTheme : "auto"
+    String initThemeDir = (safeReqTheme == "dark") ? "mdc-dark-indigo" : "mdc-light-indigo"
 
     StringBuilder sb = new StringBuilder(8192)
     sb.append(stripLibraryMarkers("""<!DOCTYPE html>
@@ -1042,15 +1111,18 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
 <title>Hub Metric Graphing</title>
+<link id="rcUi2ThemeCssLink" rel="stylesheet" href="/ui2/themes/${initThemeDir}/theme.css">
 <link rel="stylesheet" href="/ui2/css/primevue.min.css">
 <link rel="stylesheet" href="/ui2/css/primeflex.min.css">
 <link rel="stylesheet" href="/ui2/css/fontawesome.min.css">
 <link rel="stylesheet" href="/ui2/css/fontawesome-regular.min.css">
-${boot.headLinks ?: ""}
-${getSharedChartPreloadLinks(includeZoom)}"""))
+<link rel="stylesheet" href="/ui2/css/vue-hub2.min.css">
+${getSharedChartPreloadLinks(includeZoom)}
+<script>(function(){try{var p='${safeReqTheme}',d=(p==='dark');if(p==='auto'){var ls=window.localStorage,f=false;if(ls){for(var i=0;i<ls.length;i++){var k=ls.key(i)||'',v=String(ls.getItem(k)||'').toLowerCase(),kl=k.toLowerCase();if(kl.indexOf('theme')>=0||kl.indexOf('dark')>=0||kl==='uimode'||kl==='colorscheme'){if(v==='dark'||v==='true'||v.indexOf('dark')>=0){d=true;f=true;break;}if(v==='light'||v==='false'){d=false;f=true;break;}}}}if(!f&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)d=true;}document.documentElement.setAttribute('data-theme',d?'dark':'light');if(d){var tl=document.getElementById('rcUi2ThemeCssLink');if(tl)tl.href='/ui2/themes/mdc-dark-indigo/theme.css';}}catch(e){}})();</script>"""))
     if (childTokenStr) {
-        sb.append("""<link rel="stylesheet" href="${relCssUrl}">""")
+        sb.append("""<style class="rc-critical-style">${boot.criticalCss ?: ""}</style><link rel="stylesheet" href="${relCssUrl}">""")
     } else {
         sb.append("<style class=\"rc-theme-style\">")
         sb.append(boot.cssBlock ?: "")
@@ -1058,7 +1130,7 @@ ${getSharedChartPreloadLinks(includeZoom)}"""))
         sb.append(getSubAppCssBlock())
         sb.append("</style>")
     }
-    sb.append(stripLibraryMarkers("""<style>body{background-color:var(--surface-ground,#f4f6f9);color:var(--text-color,#212529);padding:15px;margin:0;font-family:var(--font-family,Roboto,system-ui,-apple-system,sans-serif);transition:background-color 0.2s ease,color 0.2s ease}.chart-card{background:var(--surface-card,#ffffff);border-radius:var(--border-radius,0.5rem);padding:15px;border:1px solid var(--surface-border,#dee2e6);min-width:0;box-sizing:border-box}</style>
+    sb.append(stripLibraryMarkers("""<style>html{font-size:14px}body{background-color:var(--surface-ground,#f4f6f9);color:var(--text-color,var(--text-primary));padding:1rem;margin:0;font-family:var(--font-family,Roboto,Helvetica,Arial,sans-serif);transition:background-color 0.2s ease,color 0.2s ease}.chart-card{background:var(--surface-card,var(--bg-primary));border-radius:var(--border-radius,0.5rem);padding:1rem;border:1px solid var(--surface-border,var(--border-color));min-width:0;box-sizing:border-box}</style>
 </head>
 <body>
 <div class="w-full p-0" id="chartsContainer"></div>"""))
@@ -1112,7 +1184,7 @@ String getChildSvgBundleJs() {
                         this.startLivePolling();
                         this.setupVisibilityListener();
                         var fsResizeTimer = null;
-                        if (window._rcSvgResizeCleanup) window._rcSvgResizeCleanup();
+                        if (window._rcMetricSvgResizeCleanup) window._rcMetricSvgResizeCleanup();
                         var onSvgResize = function() {
                             if (fsResizeTimer) clearTimeout(fsResizeTimer);
                             fsResizeTimer = setTimeout(function() {
@@ -1121,7 +1193,7 @@ String getChildSvgBundleJs() {
                             }, 100);
                         };
                         window.addEventListener('resize', onSvgResize);
-                        window._rcSvgResizeCleanup = function() {
+                        window._rcMetricSvgResizeCleanup = function() {
                             if (fsResizeTimer) clearTimeout(fsResizeTimer);
                             window.removeEventListener('resize', onSvgResize);
                         };
@@ -1135,7 +1207,7 @@ String getChildSvgBundleJs() {
         b.append(stripLibraryMarkers("""
                     renderAllCharts: function() {
                         var self = this;
-                        if (!window._rcChartLibsReady || typeof Chart === 'undefined' || self._isLoadingFiles) {
+                        if (!window._rcMetricChartLibsReady || typeof Chart === 'undefined' || self._isLoadingFiles) {
                             return;
                         }
                         var container = document.getElementById('svgOutputContainer');
@@ -1153,7 +1225,7 @@ String getChildSvgBundleJs() {
                         var titleColor = isDark ? '#f8fafc' : '#2c3e50';
 
                         if (active.length === 0) {
-                            container.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 160" width="100%" height="100%"><rect x="0" y="0" width="800" height="160" fill="' + surfaceBg + '"/><text x="400" y="85" text-anchor="middle" fill="' + tickColor + '" font-family="system-ui, sans-serif" font-size="15">No metrics selected to display.</text></svg>';
+                            container.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 160" width="100%" height="100%"><rect x="0" y="0" width="800" height="160" fill="' + surfaceBg + '"/><text x="400" y="85" text-anchor="middle" fill="' + tickColor + '" font-family="Roboto, Helvetica, Arial, sans-serif" font-size="14">No metrics selected to display.</text></svg>';
                             return;
                         }
 
@@ -1172,7 +1244,7 @@ String getChildSvgBundleJs() {
                             cardH = Math.max(100, Math.round(760 * (pctVal / 100)));
                         } else if (hRaw.slice(-3) === 'rem' || hRaw.slice(-2) === 'em') {
                             var emVal = Math.max(1, parseFloat(hRaw) || 20);
-                            cardH = Math.max(100, Math.min(10000, Math.round(emVal * 16)));
+                            cardH = Math.max(100, Math.min(10000, Math.round(emVal * 14)));
                         } else {
                             var parsedH = parseInt(hRaw, 10);
                             if (!isNaN(parsedH) && parsedH >= 100) {
@@ -1211,35 +1283,17 @@ String getChildSvgBundleJs() {
                             var defaultLabel = self.metricOptions[k] || k;
                             var displayLabel = (self.metricCustomLabels && self.metricCustomLabels[k] !== undefined && self.metricCustomLabels[k].trim() !== '') ? self.metricCustomLabels[k] : defaultLabel;
 
-                            var workingPoints = self.getGranularPoints(self.loadedDataPoints, k);
-                            var allRawValues = new Array(workingPoints.length);
-                            var maxVal = 0, minVal = 0, sumVal = 0;
-                            for (var wIdx = 0; wIdx < workingPoints.length; wIdx++) {
-                                var dispV = self.toDisplayMetricValue ? self.toDisplayMetricValue(k, workingPoints[wIdx][k]) : ((workingPoints[wIdx][k] !== undefined && workingPoints[wIdx][k] !== null) ? Number(workingPoints[wIdx][k]) : 0);
-                                allRawValues[wIdx] = dispV;
-                                if (wIdx === 0) { maxVal = dispV; minVal = dispV; }
-                                else { if (dispV > maxVal) maxVal = dispV; if (dispV < minVal) minVal = dispV; }
-                                sumVal += dispV;
-                            }
+                            var prep = self.getPreparedMetricSeries(k);
+                            var allRawValues = prep.allRawValues;
 
                             var statsSubtitle = '';
                             if (displayBadges && allRawValues.length > 0) {
-                                var avgVal = sumVal / allRawValues.length;
-                                statsSubtitle = 'Max: ' + self.formatNumber(maxVal) + '   |   Min: ' + self.formatNumber(minVal) + '   |   Avg: ' + self.formatNumber(avgVal);
+                                statsSubtitle = 'Max: ' + self.formatNumber(prep.maxVal) + '   |   Min: ' + self.formatNumber(prep.minVal) + '   |   Avg: ' + self.formatNumber(prep.avgVal);
                             }
 
-                            var labels, plotValues, finalRenderedPoints;
-                            if (workingPoints.length > 1000) {
-                                var structuredData = workingPoints.map(function(d, pIdx) { return { x: pIdx, y: allRawValues[pIdx], rawTime: d.time, epoch: d.epoch }; });
-                                var decimated = self.lttbDownsample(structuredData, 1000);
-                                labels = decimated.map(function(d) { return d.rawTime || ''; });
-                                plotValues = decimated.map(function(d) { return d.y; });
-                                finalRenderedPoints = decimated;
-                            } else {
-                                labels = workingPoints.map(function(d) { return d.time || ''; });
-                                plotValues = allRawValues;
-                                finalRenderedPoints = workingPoints;
-                            }
+                            var labels = prep.labels;
+                            var plotValues = prep.plotValues;
+                            var finalRenderedPoints = prep.finalRenderedPoints;
 
                             var yAxisConfig = self.computeYAxisConfig(k, allRawValues, gridColor, tickColor);
                             var isDense = plotValues.length > 150;
@@ -1276,7 +1330,8 @@ String getChildSvgBundleJs() {
                                         borderColor: chosenColor,
                                         backgroundColor: bgAlpha,
                                         fill: true,
-                                        tension: isDense ? 0 : 0.2,
+                                        tension: (prep.smoothingMode === 'high') ? 0.35 : ((prep.smoothingMode === 'medium') ? 0.3 : ((prep.smoothingMode === 'light') ? 0.25 : (isDense ? 0 : 0.2))),
+                                        cubicInterpolationMode: (prep.smoothingMode && prep.smoothingMode !== 'off') ? 'monotone' : 'default',
                                         pointRadius: isDense ? 0 : 3
                                     }]
                                 },
@@ -1298,7 +1353,7 @@ String getChildSvgBundleJs() {
                                             text: displayLabel,
                                             color: titleColor,
                                             align: 'center',
-                                            font: { size: 15, weight: '600' },
+                                            font: { family: 'Roboto, Helvetica, Arial, sans-serif', size: 14, weight: '600' },
                                             padding: { top: 2, bottom: displayBadges ? 2 : 10 }
                                         },
                                         subtitle: {
@@ -1306,7 +1361,7 @@ String getChildSvgBundleJs() {
                                             text: statsSubtitle,
                                             color: tickColor,
                                             align: 'end',
-                                            font: { size: 12, weight: '500' },
+                                            font: { family: 'Roboto, Helvetica, Arial, sans-serif', size: 12, weight: '500' },
                                             padding: { bottom: 8 }
                                         },
                                         annotation: { animations: false, annotations: chartAnnotations }
@@ -1328,8 +1383,12 @@ String getChildSvgBundleJs() {
                 SvgExportApp.init();
                 loadScriptChain([
                     'https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js',
-                    'https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js'
+                    'https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-annotation/3.0.1/chartjs-plugin-annotation.min.js'
                 ], function() {
+                    if (typeof Chart !== 'undefined') {
+                        Chart.defaults.font.family = 'Roboto, Helvetica, Arial, sans-serif';
+                        Chart.defaults.font.size = 12;
+                    }
                     SvgExportApp.renderAllCharts();
                 });
         };"""))
@@ -1356,7 +1415,7 @@ String generateSvgHtml(Map savedConfigMap = null) {
     String apiFilesBatchPath = "/apps/api/${childIdStr}/api/filesBatch?access_token=${tokenEnc}"
     String apiLivePath = "/apps/api/${childIdStr}/api/live?access_token=${tokenEnc}"
 
-    String bootJson = groovy.json.JsonOutput.toJson([
+    String bootJson = safeInlineJson([
         parentId          : (boot.parentId ?: "").toString(),
         hubTimeZone       : hubTz,
         hubTempScale      : hubTempScale,
@@ -1373,12 +1432,12 @@ String generateSvgHtml(Map savedConfigMap = null) {
         pendingLines      : pendingLines,
         savedConfig       : (savedConfigMap ?: [:]),
         collectionDisabled: collectionDisabled
-    ]).replaceAll("(?i)</script", "<\\\\/script")
+    ])
 
-    String parentStaticVer = (boot.staticVersion ?: "v77").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v82").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricSvg_${CHILD_STATIC_VERSION}"
-    String relJsUrl = "api/asset?k=svg_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
+    String relJsUrl = "/apps/api/${childIdStr}/api/asset?k=svg_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
 
     StringBuilder sb = new StringBuilder(4096)
     sb.append(stripLibraryMarkers("""<!DOCTYPE html>
@@ -1389,7 +1448,8 @@ String generateSvgHtml(Map savedConfigMap = null) {
 <title>Hubitat Metric SVG Export</title>
 ${getSharedChartPreloadLinks(false)}
 <style>
-body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: auto; background: transparent; font-family: system-ui, -apple-system, sans-serif; }
+html { font-size: 14px; }
+body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: auto; background: transparent; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); }
 #svgOutputContainer { width: 100%; min-height: 100%; display: flex; align-items: flex-start; justify-content: center; }
 #svgOutputContainer svg { width: 100%; height: auto; display: block; }
 #exportCanvasHost { position: fixed; left: -10000px; top: 0; pointer-events: none; opacity: 0; }
