@@ -163,6 +163,7 @@ String getSubAppInitJs() {
                 self.currentFromDate = initRange.from;
                 self.currentToDate = initRange.to;
             }
+            if (self.updateChildAccordionBadges) self.updateChildAccordionBadges();
 
             self.setupHostHeaderObserver();
             self.setupWindowResizeListener();
@@ -767,6 +768,7 @@ String getSubAppInitJs() {
         },
         onConfigChanged: function(immediate) {
             var self = this;
+            if (self.updateChildAccordionBadges) self.updateChildAccordionBadges();
             if (self._saveTimer) {
                 clearTimeout(self._saveTimer);
                 self._saveTimer = null;
@@ -801,6 +803,7 @@ String getSubAppInitJs() {
                     self.cfg = data.config;
                     self.urls = data.urls;
                     if (self._urlsHydrated) self.renderUrls();
+                    if (self.updateChildAccordionBadges) self.updateChildAccordionBadges();
                 }
             } catch (err) {
                 if (typeof console !== 'undefined' && console.warn) console.warn('[Hub Metric Graphing] Failed saving Graph configuration:', err && err.message ? err.message : err);

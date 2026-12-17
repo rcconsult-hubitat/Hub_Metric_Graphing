@@ -1,12 +1,12 @@
 {
   "packageName": "Hub Metric Graphing",
   "author": "Rasmus Christiansen",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "minimumHEVersion": "2.4.0",
-  "dateReleased": "2026-12-15",
+  "dateReleased": "2026-12-17",
   "licenseFile": "https://raw.githubusercontent.com/rcconsult-hubitat/Hub_Metric_Graphing/main/LICENSE",
   "documentationLink": "https://github.com/rcconsult-hubitat/Hub_Metric_Graphing#readme",
-  "releaseNotes": "v1.4.0: Added configurable Graph Smoothing (Off, Light, Medium, High) in the Graph Editor and dashboard URL parameters, unified all 12 metric display titles and CSV headers across settings, Graph editors, and exports, refined Hubitat UI2 typography, controls, badges, and pre-paint dark theme boot on Fullscreen/SVG embeds, and added Nordic/international (æ, ø, å) alphabetical sorting.",
+  "releaseNotes": "v1.4.1: Faster multi-week/month Child Graph rendering via direct columnar downsampling and parallel batch prefetching, live Configuration & Graph accordion summary pills, unified UI2 blue back navigation, and multi-page user guides with screenshots.",
   "bundles": [
     {
       "id": "2b3c4d5e-2000-4b6c-9d0e-1f2a3b4c5d00",

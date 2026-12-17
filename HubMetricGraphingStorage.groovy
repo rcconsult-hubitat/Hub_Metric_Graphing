@@ -247,7 +247,9 @@ List<String> getStoredDates(Boolean forceRefresh = false, List<String> preloaded
         }
     }
     List<String> sorted = dateSet.toList().sort()
-    state.knownDates = sorted
+    if (state.knownDates != sorted) {
+        state.knownDates = sorted
+    }
     debugLog("getStoredDates: Refreshed. Found ${sorted.size()} date(s).")
     return sorted
 }
@@ -677,6 +679,96 @@ String extractMetricTodayLinesSince(String todayText, long sinceEpoch) {
     return sb.toString()
 }
 
+String downsampleMetricColumnarDirect(Map colObj, int granMin) {
+    if (colObj == null || colObj.v != 2 || !(colObj.e instanceof List)) return null
+    List eArr = (List) colObj.e
+    int n = eArr.size()
+    if (n == 0) return ""
+    for (int i = 1; i < n; i++) {
+        if (((eArr.get(i) ?: 0) as Long) < 0L) return null
+    }
+    long intervalMs = ((long) granMin) * 60000L
+    int[] rowBucket = new int[n]
+    List<Long> bucketEpochs = new ArrayList<Long>(Math.max(24, (int) (1500 / granMin)))
+    long curE = 0L
+    long curBucketStart = 0L
+    int curBucketIdx = -1
+    for (int i = 0; i < n; i++) {
+        curE += ((eArr.get(i) ?: 0) as Long)
+        if (curBucketIdx < 0 || (curE - curBucketStart) >= intervalMs) {
+            curBucketIdx++
+            curBucketStart = curE
+            bucketEpochs.add(curE)
+        }
+        rowBucket[i] = curBucketIdx
+    }
+    int bCount = bucketEpochs.size()
+    if (bCount == 0) return ""
+    List<Map> bucketMaps = new ArrayList<Map>(bCount)
+    for (int bi = 0; bi < bCount; bi++) {
+        Map bm = new LinkedHashMap()
+        bm.e = bucketEpochs.get(bi)
+        bm._g = granMin
+        bucketMaps.add(bm)
+    }
+    COLUMNAR_METRIC_SCALES.each { String k, Integer scaleObj ->
+        List mArr = (colObj[k] instanceof List) ? (List) colObj[k] : null
+        if (mArr == null || mArr.isEmpty()) return
+        int scale = Math.max((scaleObj ?: 1) as int, 1)
+        double invScale = (scale == 1) ? 1.0d : (1.0d / ((double) scale))
+        int mLen = Math.min(n, mArr.size())
+        double[] bSums = new double[bCount]
+        int[] bCnts = new int[bCount]
+        long curVal = 0L
+        for (int i = 0; i < mLen; i++) {
+            long delta = (mArr.get(i) ?: 0) as Long
+            curVal += delta
+            if (curVal != 0L) {
+                double dVal = (scale == 1) ? ((double) curVal) : (((double) curVal) * invScale)
+                int bi = rowBucket[i]
+                bSums[bi] += dVal
+                bCnts[bi]++
+            }
+        }
+        int dec = (k in ["pl", "tp"]) ? 1 : 2
+        for (int bi = 0; bi < bCount; bi++) {
+            int c = bCnts[bi]
+            if (c > 0) {
+                double avg = bSums[bi] / ((double) c)
+                bucketMaps.get(bi).put(k, (k == "u") ? Math.round(avg) : compactMetricNum(avg, dec))
+            }
+        }
+    }
+    Map annMap = (colObj.a instanceof Map) ? (Map) colObj.a : null
+    if (annMap != null && !annMap.isEmpty()) {
+        List<String>[] bucketAnns = new List[bCount]
+        annMap.each { def idxKey, def annVal ->
+            if (annVal == null) return
+            String aStr = annVal.toString().trim()
+            if (!aStr) return
+            String idxStr = idxKey?.toString() ?: ""
+            if (idxStr.isInteger()) {
+                int rowIdx = idxStr as int
+                if (rowIdx >= 0 && rowIdx < n) {
+                    int bi = rowBucket[rowIdx]
+                    if (bucketAnns[bi] == null) bucketAnns[bi] = new ArrayList<String>(2)
+                    bucketAnns[bi].add(aStr)
+                }
+            }
+        }
+        for (int bi = 0; bi < bCount; bi++) {
+            if (bucketAnns[bi] != null && !bucketAnns[bi].isEmpty()) {
+                bucketMaps.get(bi).put("a", bucketAnns[bi].join("; "))
+            }
+        }
+    }
+    StringBuilder sb = new StringBuilder(Math.max(512, bCount * 96))
+    for (int bi = 0; bi < bCount; bi++) {
+        sb.append(groovy.json.JsonOutput.toJson(bucketMaps.get(bi))).append("\n")
+    }
+    return sb.toString()
+}
+
 String readDownsampledPastDayText(String dateStr, int granMin) {
     if (!(granMin in [5, 15, 60])) {
         return readMetricFileTextForDate(dateStr)
@@ -689,6 +781,19 @@ String readDownsampledPastDayText(String dateStr, int granMin) {
     }
     String rawTxt = readMetricFileTextForDate(dateStr)
     if (!rawTxt) return ""
+    String trimmedRaw = rawTxt.trim()
+    if (trimmedRaw.startsWith('{"v":2') && trimmedRaw.indexOf(10) < 0) {
+        try {
+            def colParsed = new groovy.json.JsonSlurper().parseText(trimmedRaw)
+            if (colParsed instanceof Map) {
+                String fastOut = downsampleMetricColumnarDirect((Map) colParsed, granMin)
+                if (fastOut != null) {
+                    if (fastOut) cacheHistoricalDownsampledText(cacheKey, fastOut)
+                    return fastOut
+                }
+            }
+        } catch (Exception ignored) {}
+    }
     List<Map> recs = parseMetricRecordsFromText(rawTxt, false)
     if (!recs || recs.isEmpty()) return ""
     recs.sort { a, b -> (((a.e ?: 0L) as Long) <=> ((b.e ?: 0L) as Long)) }

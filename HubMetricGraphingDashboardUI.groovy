@@ -281,8 +281,8 @@ String getSharedCssBlock() {
         getCriticalAntiFoucCss() + "\n" + stripLibraryMarkers('''
         a.p-button, a.p-button:hover, a.p-button:visited, .mdl-card a.p-button, .mdl-card a.p-button:hover, .mdl-card a.p-button:visited { text-decoration: none !important; }
         html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button:hover, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button:focus, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button:active, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button:visited, html body .rc-hub-topbar :is(a, button, span).p-button.p-button-text.home-page-icon-button .p-button-icon { color: var(--hubitat-control-text, var(--text-color, var(--text-primary, #363636))) !important; text-decoration: none !important; }
-        #divAppUISettings #rcBackToParentLink { text-decoration: none !important; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
-        #divAppUISettings #rcBackToParentLink > i, #divAppUISettings #rcBackToParentLink > span { pointer-events: none; }
+        #divAppUISettings #rcBackToParentLink { color: var(--primary-color, #3f51b5) !important; background: transparent !important; border: none !important; box-shadow: none !important; text-decoration: none !important; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+        #divAppUISettings #rcBackToParentLink > i { pointer-events: none; }
         .p-inputtext, .p-dropdown-label, .p-dropdown-item, .p-button, .p-component { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif); font-size: 1rem; }
         input.p-inputtext { font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; }
         #newSubAppNameInput { height: 2.75rem !important; min-height: 2.75rem !important; padding: 0.5rem 1rem !important; font-family: var(--font-family, Roboto, Helvetica, Arial, sans-serif) !important; font-size: 1rem !important; border-radius: 1.5rem !important; box-sizing: border-box !important; }
@@ -786,15 +786,25 @@ fetchBatchDateMetrics: async function(datesArr, rawOutMap, opts) {
 var self = this;
 if (!self.apiFilesBatchPath || !Array.isArray(datesArr) || datesArr.length === 0) return false;
 try {
-var granParam = (opts && opts.granularity > 1) ? ('&granularity=' + encodeURIComponent(opts.granularity)) : '';
+var reqGranVal = (opts && opts.granularity > 1) ? opts.granularity : 1;
+var granParam = reqGranVal > 1 ? ('&granularity=' + encodeURIComponent(reqGranVal)) : '';
 var sinceParam = (opts && opts.todaySinceEpoch > 0) ? ('&todaySinceEpoch=' + encodeURIComponent(opts.todaySinceEpoch)) : '';
 var granTag = (opts && opts.granTag) ? opts.granTag : '';
 var todayStr = (opts && opts.todayStr) ? opts.todayStr : '';
 var sep = self.apiFilesBatchPath.indexOf('?') !== -1 ? '&' : '?';
 var batchUrl = self.apiFilesBatchPath + sep + 'dates=' + encodeURIComponent(datesArr.join(',')) + '&rev=' + encodeURIComponent(self.dataRevision || 1) + granParam + sinceParam;
+var rawTxt = '';
+var expectedPrefKey = datesArr.join(',') + '|' + String(self.dataRevision || 1) + '|' + String(reqGranVal);
+if (window._rcMetricInitBatchFetch && window._rcMetricInitBatchFetch.key === expectedPrefKey && !(opts && opts.todaySinceEpoch > 0)) {
+var pref = window._rcMetricInitBatchFetch;
+window._rcMetricInitBatchFetch = null;
+try { rawTxt = await pref.p; } catch (ePref) { rawTxt = ''; }
+}
+if (!rawTxt) {
 var resp = await fetch(batchUrl);
 if (!resp.ok || resp.redirected) return false;
-var rawTxt = await resp.text();
+rawTxt = await resp.text();
+}
 if (!rawTxt || self.isHtmlResponseText(rawTxt)) return false;
 var payload = JSON.parse(rawTxt);
 if (!payload || !payload.success || !payload.files || typeof payload.files !== 'object') return false;
@@ -1187,7 +1197,8 @@ var uncachedPast = selectedDates.filter(function(d) { return d !== todayStr && w
 var hasTodaySel = selectedDates.indexOf(todayStr) !== -1;
 var batchQueue = uncachedPast.slice();
 if (hasTodaySel && self.apiFilesBatchPath) batchQueue.push(todayStr);
-if (self.apiFilesBatchPath && (uncachedPast.length >= 2 || (hasTodaySel && (cachedTodaySince > 0 || uncachedPast.length >= 1)))) {
+var batchFetchedToday = false;
+if (self.apiFilesBatchPath && batchQueue.length >= 1) {
 var chunks = [];
 for (var cStart = 0; cStart < batchQueue.length; cStart += 45) {
 chunks.push(batchQueue.slice(cStart, cStart + 45));
@@ -1200,12 +1211,14 @@ chunkWorkers.push((async function() {
 while (chunkIdx < chunks.length) {
 var myChunk = chunks[chunkIdx++];
 var hasT = myChunk.indexOf(todayStr) !== -1;
-await self.fetchBatchDateMetrics(myChunk, newIdbEntries, { granularity: reqGranMin, granTag: granTag, todayStr: todayStr, todaySinceEpoch: hasT ? cachedTodaySince : 0 });
+var okBatch = await self.fetchBatchDateMetrics(myChunk, newIdbEntries, { granularity: reqGranMin, granTag: granTag, todayStr: todayStr, todaySinceEpoch: hasT ? cachedTodaySince : 0 });
+if (okBatch && hasT) batchFetchedToday = true;
 }
 })());
 }
 await Promise.all(chunkWorkers);
 }
+window._rcMetricInitBatchFetch = null;
 revPrefix = appNs + String(self.dataRevision || 1) + '_';
 rawPrefix = revPrefix + granTag;
 fCachePrefix = rawPrefix + pk.sig + '_';
@@ -1217,7 +1230,7 @@ workers.push((async function() {
 while (nextDateIdx < selectedDates.length) {
 var idx = nextDateIdx++;
 var dt = selectedDates[idx];
-if (dt === todayStr && window._rcMetricTodaySnapCache[todayPtsKey] !== undefined && (batchQueue.indexOf(todayStr) !== -1 && (uncachedPast.length >= 1 || cachedTodaySince > 0))) {
+if (dt === todayStr && batchFetchedToday && window._rcMetricTodaySnapCache[todayPtsKey] !== undefined) {
 batchResults[idx] = window._rcMetricTodaySnapCache[todayPtsKey];
 } else if (dt !== todayStr && window._rcMetricDateFileCache[fCachePrefix + dt] !== undefined) {
 batchResults[idx] = window._rcMetricDateFileCache[fCachePrefix + dt];

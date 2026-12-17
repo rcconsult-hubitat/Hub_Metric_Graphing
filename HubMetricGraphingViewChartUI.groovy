@@ -543,6 +543,7 @@ String getDashboardChartJs(Boolean isStandalone = false) {
         },
         renderAllCharts: function() {
             var self = this;
+            if (self.updateChildAccordionBadges) self.updateChildAccordionBadges();
             if (!window._rcMetricChartLibsReady || typeof Chart === 'undefined' || self._isLoadingFiles) {
                 return;
             }
@@ -1096,7 +1097,7 @@ String generateStandaloneHtml(Map savedConfigMap = null) {
         collectionDisabled: collectionDisabled
     ])
 
-    String parentStaticVer = (boot.staticVersion ?: "v82").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v84").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricStandalone_${CHILD_STATIC_VERSION}"
     String relCssUrl = "/apps/api/${childIdStr}/api/asset?k=child_css&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&access_token=${tokenEnc}"
@@ -1434,7 +1435,7 @@ String generateSvgHtml(Map savedConfigMap = null) {
         collectionDisabled: collectionDisabled
     ])
 
-    String parentStaticVer = (boot.staticVersion ?: "v82").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v84").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricSvg_${CHILD_STATIC_VERSION}"
     String relJsUrl = "/apps/api/${childIdStr}/api/asset?k=svg_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"

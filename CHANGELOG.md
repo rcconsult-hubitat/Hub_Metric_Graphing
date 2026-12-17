@@ -2,6 +2,11 @@
 
 All notable user-facing changes to **Hub Metric Graphing** (`rcHubMetricGraph`) are documented in this file.
 
+## [1.4.1] - 2026-12-17
+
+- **Faster Multi-Week/Month Child Graph Rendering**: Added direct `O(N)` primitive-array columnar downsampling (`5m`/`15m`/`60m`, preserving event annotations) and parallel `/api/filesBatch` prefetching for snappier Child Graph loads.
+- **Live Accordion Summary Badges, UI2 Back Navigation & Page Guides**: Added live `.rc-meta-pill` summary badges across all Parent Configuration and Child Graph accordions, unified UI2 primary-blue back arrows, and added multi-page `docs/` user guides with screenshots.
+
 ## [1.4.0] - 2026-12-15
 
 - **Configurable Graph Smoothing**: Added non-destructive **Graph Smoothing** (`Off`, `Light`, `Medium`, `High`) in **Graph Settings** and via the `&smoothing=` Fullscreen/SVG dashboard URL parameter to clean up transient spikes while preserving genuine step changes.

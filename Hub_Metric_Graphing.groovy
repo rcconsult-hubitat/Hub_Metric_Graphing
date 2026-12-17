@@ -8,7 +8,7 @@ import java.util.zip.GZIPOutputStream
 @Field static ConcurrentHashMap<String, Map> MEMORY_CACHE = new ConcurrentHashMap<String, Map>()
 @Field static ConcurrentHashMap<String, List<String>> WRITE_BUFFER = new ConcurrentHashMap<String, List<String>>()
 @Field static ConcurrentHashMap<String, Map> BACKFILL_STATUS = new ConcurrentHashMap<String, Map>()
-@Field static final String STATIC_BUNDLE_VERSION = "v82"
+@Field static final String STATIC_BUNDLE_VERSION = "v84"
 @Field static final Pattern LIB_MARKER_PATTERN = ~/ \/\/ library marker [A-Za-z0-9_.:-]+, line \d+/
 @Field static final Pattern LINE_EDGE_WS_PATTERN = ~/(?m)^[ \t]+|[ \t]+$/
 @Field static final Pattern BLANK_LINES_PATTERN = ~/\r?\n(?:\r?\n)+/
@@ -582,11 +582,15 @@ Map getChildSharedJsBlocks() {
     ]
 }
 
-Map getSubAppBootstrapData(Long childId = null, Map cfg = null) {
-    if (childId != null && cfg != null) {
+Map getSubAppBootstrapData(Long childId = null, Map cfg = null, Boolean includeFallbackBundles = false) {
+    if (childId != null && cfg != null && !hasCachedChildViewsSummary()) {
         updateCachedChildViewEntry(childId, cfg)
     }
+    if (!isStaticCacheWarm()) {
+        ensureStaticPrewarmScheduled(1)
+    }
     List<String> fileList = getActualHubFiles()
+    Map<String, Map> modeCat = getModeAnnotationCatalogEntries()
     return [
         parentId               : app.id.toString(),
         dataRevision           : getDataRevision(),
@@ -603,10 +607,10 @@ Map getSubAppBootstrapData(Long childId = null, Map cfg = null) {
         rememberChildAccordions: isRememberChildAccordionsEnabled(),
         headLinks              : getSharedUi2HeadLinks(),
         criticalCss            : getCriticalAntiFoucCss(),
-        cssBlock               : getCombinedParentCssBlock(),
-        jsPrelude              : getSharedJsPrelude(),
-        dataAndLiveJs          : getSharedDataAndLiveJs(),
-        modeCacheSuffix        : getModeAnnotationCatalogEntries().keySet().join("_")
+        cssBlock               : includeFallbackBundles ? getCombinedParentCssBlock() : "",
+        jsPrelude              : includeFallbackBundles ? getSharedJsPrelude() : "",
+        dataAndLiveJs          : includeFallbackBundles ? getSharedDataAndLiveJs() : "",
+        modeCacheSuffix        : modeCat.keySet().join("_")
     ]
 }
 
@@ -824,6 +828,11 @@ String toModeAnnotationKey(String modeName) {
 }
 
 Map<String, Map> getModeAnnotationCatalogEntries() {
+    long nowTime = now()
+    Map cached = MEMORY_CACHE.get("modeAnnotationCatalog")
+    if (cached?.data instanceof Map && (nowTime - ((cached.time ?: 0L) as Long)) < 60000L) {
+        return (Map<String, Map>) cached.data
+    }
     Map<String, Map> entries = new LinkedHashMap<String, Map>()
     List<String> modes = getHubModeNames()
     List<String> fallbackPalette = ["#0dcaf0", "#fd7e14", "#6f42c1", "#20c997", "#0d6efd", "#e83e8c"]
@@ -840,6 +849,7 @@ Map<String, Map> getModeAnnotationCatalogEntries() {
         entries[key] = [label: "mode = ${mName}", color: color, icon: icon]
         idx++
     }
+    MEMORY_CACHE.put("modeAnnotationCatalog", [time: nowTime, data: entries])
     return entries
 }
 
@@ -860,6 +870,10 @@ void handleModeChange(evt) {
     String timeLabel = formatHubTimestamp(nowTime)
     String modeKey = toModeAnnotationKey(modeVal)
     Map<String, Map> modeCat = getModeAnnotationCatalogEntries()
+    if (!modeCat.containsKey(modeKey)) {
+        MEMORY_CACHE.remove("modeAnnotationCatalog")
+        modeCat = getModeAnnotationCatalogEntries()
+    }
     String modeColor = (modeCat[modeKey]?.color ?: "#0dcaf0").toString()
     debugLog("Location mode changed to '${modeVal}' at ${timeLabel}. Adding mode annotation (${modeKey}).")
     addHubAnnotation(nowTime, timeLabel, "mode = ${modeVal}", modeKey, modeColor)

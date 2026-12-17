@@ -120,6 +120,11 @@ String getSubAppCssBlock() {
         details.hubitat-accordion.rc-sub-accordion > .rc-accordion-body {
             padding: 1.25rem;
         }
+        details.hubitat-accordion > summary .hubitat-summary-right .rc-meta-pill {
+            max-width: 100%;
+            white-space: normal;
+            text-align: center;
+        }
         #generalSettingsAccordion > .rc-accordion-body, #urlsAccordion .rc-urls-fields {
             gap: 1.25rem !important;
         }
@@ -428,7 +433,7 @@ String getChildEditorBundleJs() {
 }
 
 String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
-    Map boot = parent.getSubAppBootstrapData(childId, cfg) ?: [:]
+    Map boot = parent.getSubAppBootstrapData(childId, cfg, !childToken) ?: [:]
     Map urls = buildViewUrlsForChild(childId, childToken, cfg)
     Map metricOptions = (boot.metricOptions instanceof Map) ? (Map) boot.metricOptions : [:]
     List fileList = (boot.fileList instanceof List) ? (List) boot.fileList : []
@@ -477,6 +482,49 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         </div>
     """)
 
+    String initBatchUrl = ""
+    String initBatchKey = ""
+    if (childToken && availableDates && !availableDates.isEmpty()) {
+        try {
+            String presetStr = (cfg?.preset ?: "month").toString()
+            String fromStr = ""
+            String toStr = availableDates[-1].toString()
+            if (presetStr == "custom") {
+                String cfgFrom = (cfg?.fromDate ?: "").toString()
+                String cfgTo = (cfg?.toDate ?: "").toString()
+                fromStr = availableDates.contains(cfgFrom) ? cfgFrom : availableDates[0].toString()
+                toStr = availableDates.contains(cfgTo) ? cfgTo : availableDates[-1].toString()
+            } else {
+                String latestStr = availableDates[-1].toString()
+                String[] p = latestStr.split("-")
+                if (p.length == 3) {
+                    Calendar cal = Calendar.getInstance()
+                    cal.clear()
+                    cal.set(Integer.parseInt(p[0]), Integer.parseInt(p[1]) - 1, Integer.parseInt(p[2]))
+                    if (presetStr == "week") cal.add(Calendar.DAY_OF_MONTH, -6)
+                    else if (presetStr == "month") cal.add(Calendar.MONTH, -1)
+                    else if (presetStr == "year") cal.add(Calendar.YEAR, -1)
+                    String candFrom = String.format("%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
+                    List filt = availableDates.findAll { def dt -> String ds = dt.toString(); ds >= candFrom && ds <= latestStr }
+                    fromStr = filt ? filt[0].toString() : availableDates[0].toString()
+                    toStr = latestStr
+                }
+            }
+            List<String> initSelectedDates = availableDates.findAll { def dt ->
+                String ds = dt.toString()
+                ds >= fromStr && ds <= toStr
+            }.collect { it.toString() }
+            if (initSelectedDates.size() >= 1 && initSelectedDates.size() <= 45) {
+                String rawGranStr = (cfg?.granularity ?: "60").toString().trim()
+                int initGran = rawGranStr.isInteger() ? (rawGranStr as Integer) : 60
+                int reqGran = (initGran >= 5) ? initGran : 1
+                String joinedDates = initSelectedDates.join(",")
+                initBatchUrl = "${apiFilesBatchPath}&dates=${URLEncoder.encode(joinedDates, 'UTF-8')}&rev=${dataRev}${reqGran > 1 ? '&granularity=' + reqGran : ''}"
+                initBatchKey = "${joinedDates}|${dataRev}|${reqGran}"
+            }
+        } catch (Exception ignored) {}
+    }
+
     String bootJson = safeInlineJson([
         appId                  : childIdStr,
         childId                : childIdStr,
@@ -493,6 +541,8 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         apiFilePath            : apiFilePath,
         apiFilesBatchPath      : apiFilesBatchPath,
         apiLivePath            : apiLivePath,
+        initBatchUrl           : initBatchUrl,
+        initBatchKey           : initBatchKey,
         cfg                    : cfg,
         urls                   : urls,
         metricOptions          : metricOptions,
@@ -504,7 +554,7 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
         rememberChildAccordions: rememberChildAccordions
     ])
 
-    String parentStaticVer = (boot.staticVersion ?: "v82").toString()
+    String parentStaticVer = (boot.staticVersion ?: "v84").toString()
     String modeSuffixEnc = URLEncoder.encode((boot.modeCacheSuffix ?: "").toString(), "UTF-8")
     String mountFn = "_rcMountMetricChildEditor_${CHILD_STATIC_VERSION}"
 
@@ -532,15 +582,15 @@ String renderSubAppPageHtml(Long childId, String childToken, Map cfg) {
     sb.append(renderSharedGraphSettingsAccordionHtml())
 
     // 2. Preview Accordion (Middle - open by default)
-    sb.append("""<details id="previewAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root" open><summary><div class="hubitat-summary-left"><span>Preview</span></div><span id="previewAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div id="mainChartsContainer"><div id="chartsLoadingSpinner"><div class="rc-loading-text">Please wait, loading graphs ...</div><i class="fa-regular fa-spinner fa-spin text-2xl text-600" role="status" aria-label="Loading"></i></div></div></div></details>""")
+    sb.append("""<details id="previewAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root" open><summary><div class="hubitat-summary-left"><span>Preview</span></div><div class="hubitat-summary-right"><span id="previewAccBadge" class="rc-meta-pill"></span><span id="previewAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div></summary><div class="rc-accordion-body"><div id="mainChartsContainer"><div id="chartsLoadingSpinner"><div class="rc-loading-text">Please wait, loading graphs ...</div><i class="fa-regular fa-spinner fa-spin text-2xl text-600" role="status" aria-label="Loading"></i></div></div></div></details>""")
 
     // 3. Fullscreen and SVG Image URLs Accordion (Bottom - always minimized on load)
-    sb.append("""<details id="urlsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Fullscreen and SVG Image URLs</span></div><span id="urlsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></summary><div class="rc-accordion-body"><div class="rc-urls-fields flex flex-column"><div class="rc-cfg-field"><label for="childSvgFull"><span>SVG URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Standalone SVG image URL with all graph, color, and annotation parameters embedded directly in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="rc-cfg-field"><label for="childSvgCompact"><span>Compact SVG URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short SVG image URL that loads this Graph's saved settings automatically by ID. Any changes made above take effect immediately without changing this URL.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="rc-cfg-field"><label for="childFsFull"><span>Fullscreen URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Interactive Chart.js fullscreen page URL with all parameters embedded in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="rc-cfg-field"><label for="childFsCompact"><span>Fullscreen Compact URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short interactive fullscreen URL tied to App ID #${childIdStr}. Updating settings above automatically updates this view.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div></div></div></details>""")
+    sb.append("""<details id="urlsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root"><summary><div class="hubitat-summary-left"><span>Fullscreen and SVG Image URLs</span></div><div class="hubitat-summary-right"><span id="urlsAccBadge" class="rc-meta-pill"></span><span id="urlsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div></summary><div class="rc-accordion-body"><div class="rc-urls-fields flex flex-column"><div class="rc-cfg-field"><label for="childSvgFull"><span>SVG URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Standalone SVG image URL with all graph, color, and annotation parameters embedded directly in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="rc-cfg-field"><label for="childSvgCompact"><span>Compact SVG URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short SVG image URL that loads this Graph's saved settings automatically by ID. Any changes made above take effect immediately without changing this URL.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childSvgCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childSvgCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="rc-cfg-field"><label for="childFsFull"><span>Fullscreen URL (Full Parameters)</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Interactive Chart.js fullscreen page URL with all parameters embedded in the query string.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsFull" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsFull"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div><div class="rc-cfg-field"><label for="childFsCompact"><span>Fullscreen Compact URL (App ID #${childIdStr})</span><span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Short interactive fullscreen URL tied to App ID #${childIdStr}. Updating settings above automatically updates this view.</span></span></label><div class="flex align-items-center gap-2 w-full"><input type="text" id="childFsCompact" class="p-inputtext p-component w-full border-round-3xl flex-1" data-pc-name="inputtext" data-pc-section="root" readonly><button type="button" class="p-button p-component reliability-action-button p-button-rounded px-3 white-space-nowrap flex-shrink-0 btn-copy-url" data-target="childFsCompact"><span class="p-button-icon p-button-icon-left fa-regular fa-copy"></span><span class="p-button-label">Copy</span></button></div></div></div></div></details>""")
     sb.append("</div>")
 
     if (childToken) {
         String jsUrl = "/apps/api/${childIdStr}/api/asset?k=editor_js&v=${CHILD_STATIC_VERSION}_${parentStaticVer}&m=${modeSuffixEnc}&access_token=${tokenEnc}"
-        sb.append("""<script>(function(){var b=${bootJson},fn='${mountFn}',u='${jsUrl}';try{var pId=String((b&&b.parentId)||'').trim(),bar=document.getElementById('divAppUISettings');if(pId&&pId!=='0'&&bar&&!document.getElementById('rcBackToParentWrap')){var pUrl='/installedapp/configure/'+encodeURIComponent(pId)+'/mainPage',w=document.createElement('div'),a=document.createElement('a'),ic=document.createElement('span'),ttl='Back to '+((b&&b.suiteTitle)||'Hub Metric Graphing'),tEl=document.getElementById('divAppUIAppTitle');w.id='rcBackToParentWrap';w.className='p-1';a.id='rcBackToParentLink';a.href=pUrl;a.title=ttl;a.setAttribute('aria-label',ttl);a.className='p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0 no-underline';var goP=function(ev){if(ev&&(ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey||(ev.button!=null&&ev.button!==0)))return;if(ev){ev.preventDefault();ev.stopPropagation();}window.location.href=pUrl;};a.addEventListener('click',goP);a.addEventListener('keydown',function(ev){if(ev&&(ev.key==='Enter'||ev.key===' '))goP(ev);});ic.className='p-button-icon fa-regular fa-arrow-left';a.appendChild(ic);w.appendChild(a);if(tEl&&tEl.parentElement===bar)bar.insertBefore(w,tEl.nextSibling);else bar.insertBefore(w,bar.firstChild);}}catch(eB){}if(typeof window[fn]==='function'){window[fn](b);return;}var s=document.createElement('script');s.src=u;s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>""")
+        sb.append("""<script>(function(){var b=${bootJson},fn='${mountFn}',u='${jsUrl}';try{if(b&&b.initBatchUrl&&!window._rcMetricDateFileCache){window._rcMetricInitBatchFetch={key:b.initBatchKey,p:fetch(b.initBatchUrl).then(function(r){return(r&&r.ok&&!r.redirected)?r.text():'';}).catch(function(){return '';})};}}catch(ePf){}try{var pId=String((b&&b.parentId)||'').trim(),bar=document.getElementById('divAppUISettings');if(pId&&pId!=='0'&&bar&&!document.getElementById('rcBackToParentWrap')){var pUrl='/installedapp/configure/'+encodeURIComponent(pId)+'/mainPage',w=document.createElement('div'),a=document.createElement('a'),ic=document.createElement('i'),ttl='Back to '+((b&&b.suiteTitle)||'Hub Metric Graphing'),tEl=document.getElementById('divAppUIAppTitle');w.id='rcBackToParentWrap';w.className='p-2';a.id='rcBackToParentLink';a.className='no-underline';a.href=pUrl;a.title=ttl;a.setAttribute('aria-label',ttl);var goP=function(ev){if(ev&&(ev.ctrlKey||ev.metaKey||ev.shiftKey||ev.altKey||(ev.button!=null&&ev.button!==0)))return;if(ev){ev.preventDefault();ev.stopPropagation();}window.location.href=pUrl;};a.addEventListener('click',goP);a.addEventListener('keydown',function(ev){if(ev&&(ev.key==='Enter'||ev.key===' '))goP(ev);});ic.className='fa-regular fa-arrow-left text-2xl';a.appendChild(ic);w.appendChild(a);if(tEl&&tEl.parentElement===bar)bar.insertBefore(w,tEl.nextSibling);else bar.insertBefore(w,bar.firstChild);}}catch(eB){}if(typeof window[fn]==='function'){window[fn](b);return;}var s=document.createElement('script');s.src=u;s.async=false;s.onload=function(){if(typeof window[fn]==='function')window[fn](b);};document.head.appendChild(s);})();</script>""")
     } else {
         sb.append("<script>(function(){")
         sb.append(getChildEditorBundleJs())
@@ -556,7 +606,7 @@ String renderSharedGraphSettingsAccordionHtml() {
         <details id="graphSettingsAccordion" class="p-card p-component border-1 surface-border border-round-lg shadow-none mb-3 hubitat-accordion" data-pc-name="card" data-pc-section="root">
             <summary>
                 <div class="hubitat-summary-left"><span>Graph Settings</span></div>
-                <span id="graphSettingsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span>
+                <div class="hubitat-summary-right"><span id="graphSettingsAccBadge" class="rc-meta-pill"></span><span id="graphSettingsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div>
             </summary>
             <div class="rc-accordion-body">
                 <div class="rc-settings-grid">
@@ -567,7 +617,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                                     <span>General Settings</span>
                                     <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Configure the Graph name, date range, granularity, smoothing, scaling, titles, stats, crosshair (synchronized scrubbing), theme, zoom, columns, and graph height.</span></span>
                                 </div>
-                                <span id="generalSettingsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span>
+                                <div class="hubitat-summary-right"><span id="generalSettingsAccBadge" class="rc-meta-pill"></span><span id="generalSettingsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div>
                             </summary>
                             <div class="rc-accordion-body">
                                 <div class="rc-cfg-field">
@@ -715,7 +765,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                                     <span>Visible Graphs and Display Order</span>
                                     <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Toggle metrics to show them, drag rows (or drag the grip handle in the upper-left corner of any graph in Preview) to reorder, edit the text box to rename a graph, or click the color swatch to customize its line color.</span></span>
                                 </div>
-                                <span id="visibleGraphsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span>
+                                <div class="hubitat-summary-right"><span id="visibleGraphsAccBadge" class="rc-meta-pill"></span><span id="visibleGraphsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div>
                             </summary>
                             <div class="rc-accordion-body">
                                 <div class="flex justify-content-end align-items-center">
@@ -730,7 +780,7 @@ String renderSharedGraphSettingsAccordionHtml() {
                                     <span>Event Annotations</span>
                                     <span class="rc-help-trigger" tabindex="0"><i class="fa-regular fa-circle-question"></i><span class="rc-help-popup">Toggle vertical event markers on the graphs, customize their labels, or change their marker colors.</span></span>
                                 </div>
-                                <span id="eventAnnotationsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span>
+                                <div class="hubitat-summary-right"><span id="eventAnnotationsAccBadge" class="rc-meta-pill"></span><span id="eventAnnotationsAccordionIcon" class="hubitat-accordion-icon"><i class="fa-regular fa-chevron-down"></i></span></div>
                             </summary>
                             <div class="rc-accordion-body">
                                 <div class="flex justify-content-end align-items-center">
@@ -753,6 +803,39 @@ String getSharedEditorMethodsJs() {
         getSuggestedSubAppName: function() {
             var self = this;
             return (self.cfg && self.cfg.viewNumber) ? ('Graph #' + self.cfg.viewNumber) : (self.childId ? ('Graph #' + self.childId) : 'Graph');
+        },
+        updateChildAccordionBadges: function() {
+            var self = this;
+            var presetMap = { day: 'Latest Day', week: 'Latest Week', month: 'Latest Month', year: 'Latest Year' };
+            var fromD = String(self.currentFromDate || '').trim();
+            var toD = String(self.currentToDate || '').trim();
+            var dateSpan = (fromD && toD) ? (fromD === toD ? fromD : (fromD + ' \u2013 ' + toD)) : (fromD || toD || '');
+            var presetLbl = (self.currentPreset === 'custom')
+                ? (dateSpan || 'Custom Range')
+                : (presetMap[self.currentPreset] || 'Latest Month');
+            var granMap = { '1': 'Raw (1m)', '5': '5m Avg', '15': '15m Avg', '60': '1h Avg' };
+            var granLbl = granMap[String(self.currentGranularity || '60')] || (String(self.currentGranularity || '60') + 'm');
+            var smoothMap = { off: 'Off', light: 'Light', medium: 'Medium', high: 'High' };
+            var smoothLbl = smoothMap[String(self.currentSmoothing || 'off')] || 'Off';
+            var yLbl = (String(self.currentYScale || 'adjusted') === 'full') ? 'Full' : 'Adjusted';
+            var colsNum = parseInt(self.currentLayout || '1', 10) || 1;
+            var colsLbl = colsNum + (colsNum === 1 ? ' Column' : ' Columns');
+            var allKeys = self.metricOptions ? Object.keys(self.metricOptions) : [];
+            var totalCnt = allKeys.length;
+            var visCnt = allKeys.filter(function(k) { return Boolean(self.metricVisibility && self.metricVisibility[k]); }).length;
+            var annKeys = self.annotationCatalog ? Object.keys(self.annotationCatalog) : [];
+            var annTotal = annKeys.length;
+            var annCnt = annKeys.filter(function(k) { return !self.annotationVisibility || self.annotationVisibility[k] !== false; }).length;
+            var setB = function(id, txt) {
+                var el = document.getElementById(id);
+                if (el && el.textContent !== txt) el.textContent = txt;
+            };
+            setB('graphSettingsAccBadge', presetLbl + ' \u00b7 ' + granLbl + ' \u00b7 ' + visCnt + ' / ' + totalCnt + ' metrics \u00b7 ' + annCnt + ' annotations');
+            setB('generalSettingsAccBadge', presetLbl + ' \u00b7 ' + granLbl + ' \u00b7 Smooth: ' + smoothLbl + ' \u00b7 Y-Axis: ' + yLbl + ' \u00b7 ' + colsLbl);
+            setB('visibleGraphsAccBadge', visCnt + ' / ' + totalCnt + ' visible');
+            setB('eventAnnotationsAccBadge', annCnt === 0 ? 'Off' : (annCnt + ' / ' + annTotal + ' enabled'));
+            setB('previewAccBadge', visCnt === 0 ? 'No graphs selected' : (visCnt + (visCnt === 1 ? ' graph' : ' graphs') + (dateSpan ? (' \u00b7 ' + dateSpan) : '')));
+            setB('urlsAccBadge', (self.urls && self.urls.compactSvgUrl) ? ('4 URLs Ready \u00b7 App #' + self.childId) : 'OAuth Required');
         },
         updateSuggestedSubAppName: function(forceReset) {
             var self = this;
@@ -866,13 +949,13 @@ String getSharedEditorMethodsJs() {
                             var backTitle = 'Back to ' + suiteTitle;
                             var wrap = doc.createElement('div');
                             wrap.id = 'rcBackToParentWrap';
-                            wrap.className = 'p-1';
+                            wrap.className = 'p-2';
                             var link = doc.createElement('a');
                             link.id = 'rcBackToParentLink';
+                            link.className = 'no-underline';
                             link.href = parentMainUrl;
                             link.title = backTitle;
                             link.setAttribute('aria-label', backTitle);
-                            link.className = 'p-button p-component p-button-icon-only p-button-rounded p-button-text home-page-icon-button flex-shrink-0 no-underline';
                             var goParent = function(ev) {
                                 if (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || (ev.button != null && ev.button !== 0))) return;
                                 if (ev) { ev.preventDefault(); ev.stopPropagation(); }
@@ -882,8 +965,8 @@ String getSharedEditorMethodsJs() {
                             link.addEventListener('keydown', function(ev) {
                                 if (ev && (ev.key === 'Enter' || ev.key === ' ')) goParent(ev);
                             });
-                            var icon = doc.createElement('span');
-                            icon.className = 'p-button-icon fa-regular fa-arrow-left';
+                            var icon = doc.createElement('i');
+                            icon.className = 'fa-regular fa-arrow-left text-2xl';
                             link.appendChild(icon);
                             wrap.appendChild(link);
                             var titleEl = doc.getElementById('divAppUIAppTitle');
@@ -1031,6 +1114,7 @@ String getSharedEditorMethodsJs() {
                     var m = chk.getAttribute('data-metric');
                     self.metricVisibility[m] = chk.checked;
                     self.updateSuggestedSubAppName(false);
+                    if (self.updateChildAccordionBadges) self.updateChildAccordionBadges();
                     if (self.renderAllCharts) self.renderAllCharts();
                     if (self.onConfigChanged) self.onConfigChanged(true);
                 });
@@ -1290,6 +1374,7 @@ String getSharedEditorMethodsJs() {
                     });
                     var anyAnn = Object.keys(self.annotationCatalog).some(function(ak) { return self.annotationVisibility[ak] !== false; });
                     self.currentAnnotation = anyAnn ? 'true' : 'false';
+                    if (self.updateChildAccordionBadges) self.updateChildAccordionBadges();
                     if (self.renderAllCharts) self.renderAllCharts();
                     if (self.onConfigChanged) self.onConfigChanged(true);
                 });
